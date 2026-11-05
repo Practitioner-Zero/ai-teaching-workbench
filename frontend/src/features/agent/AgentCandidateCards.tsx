@@ -1,0 +1,154 @@
+import { Fragment } from 'react'
+import type { AgentCandidate, AgentCatalogMutationCandidate, AgentConfirmationCandidate, AgentKnowledgeRuleCandidate, AgentLessonMutationCandidate, AgentRecurringScheduleCandidate } from '../../api/types'
+import { formatCompactMinutes } from '../../lib/format'
+
+export function formatAgentAnswer(answer: string) {
+  const inline = (line: string) => line.split(/(\*\*[^*]+\*\*)/g).map((part, partIndex) =>
+      part.startsWith('**') && part.endsWith('**')
+        ? <strong key={partIndex}>{part.slice(2, -2)}</strong>
+        : <Fragment key={partIndex}>{part}</Fragment>,
+    )
+  const lines = answer.split('\n')
+  const blocks = []
+  const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+  for (let index = 0; index < lines.length;) {
+    const line = lines[index]
+    if (!line.trim()) { index++; continue }
+    if (line.includes('|') && lines[index + 1] && cells(lines[index + 1]).every((cell) => /^:?-{3,}:?$/.test(cell))) {
+      const headings = cells(line)
+      const rows = []
+      index += 2
+      while (index < lines.length && lines[index].includes('|') && lines[index].trim()) rows.push(cells(lines[index++]))
+      blocks.push(<div className="agent-table-scroll" key={index} role="region" aria-label="回复表格，可左右滚动" tabIndex={0}><table><thead><tr>{headings.map((cell, col) => <th key={col}>{inline(cell)}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headings.map((_, col) => <td key={col}>{inline(row[col] ?? '')}</td>)}</tr>)}</tbody></table></div>)
+    } else if (/^\s*(?:[-*+] |\d+\. )/.test(line)) {
+      const ordered = /^\s*\d+\. /.test(line)
+      const items = []
+      const pattern = ordered ? /^\s*\d+\. / : /^\s*[-*+] /
+      while (index < lines.length && pattern.test(lines[index])) items.push(<li key={index}>{inline(lines[index++].replace(pattern, ''))}</li>)
+      blocks.push(ordered ? <ol key={index}>{items}</ol> : <ul key={index}>{items}</ul>)
+    } else {
+      blocks.push(<p key={index}>{inline(line.replace(/^#{1,6}\s+/, ''))}</p>)
+      index++
+    }
+  }
+  return blocks
+}
+
+export function CandidateCard({ candidate, isPending, onExecute }: { candidate: AgentCandidate; isPending: boolean; onExecute: () => void }) {
+  if (candidate.kind === 'LESSON_MUTATION') return <LessonMutationCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
+  if (candidate.kind === 'KNOWLEDGE_RULE') return <KnowledgeRuleCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
+  if (candidate.kind === 'CATALOG') return <CatalogCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
+  if (candidate.kind === 'RECURRING') return <RecurringCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
+  if (candidate.kind === 'CONFIRMATION') return <ConfirmationCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
+  const { preview } = candidate
+  if (!preview) return null
+  const students = preview.participants.map((student) => student.displayName).join('、')
+  const isExecuted = candidate.status === 'EXECUTED'
+  return <section className="agent-candidate-card">
+    <div className="agent-candidate-heading"><span><small>排课建议</small><h2>{isExecuted ? '排课已创建' : '待你确认的排课'}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <dl>
+      <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
+      <div><dt>学生</dt><dd>{students}</dd></div>
+      <div><dt>时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.plannedStartAt))}</dd></div>
+      <div><dt>时长</dt><dd>{formatCompactMinutes(preview.plannedDurationMinutes)}</dd></div>
+    </dl>
+    {!isExecuted && <><p>已通过当前学生、科目和时间冲突校验；确认时会再次校验。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在创建…' : '确认创建排课'}</button></>}
+  </section>
+}
+
+function LessonMutationCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentLessonMutationCandidate; isPending: boolean; onExecute: () => void }) {
+  const preview = candidate.preview
+  if (!preview) return null
+  const isCancel = preview.type === 'CANCEL'
+  const isExecuted = candidate.status === 'EXECUTED'
+  const beforeStudents = preview.before.participants.map((student) => student.displayName).join('、')
+  const afterStudents = preview.after?.participants.map((student) => student.displayName).join('、')
+  return <section className="agent-candidate-card">
+    <div className="agent-candidate-heading"><span><small>课程调整</small><h2>{isExecuted ? (isCancel ? '课程已取消' : '课程已更新') : (isCancel ? '待你确认取消课程' : '待你确认更新课程')}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <dl>
+      <div><dt>原课程</dt><dd>{preview.before.subject.name} · {beforeStudents}</dd></div>
+      <div><dt>原时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.before.plannedStartAt))} · {formatCompactMinutes(preview.before.plannedDurationMinutes)}</dd></div>
+      {isCancel
+        ? <div><dt>取消原因</dt><dd>{preview.reason}</dd></div>
+        : <><div><dt>新课程</dt><dd>{preview.after?.subject.name} · {afterStudents}</dd></div><div><dt>新时间</dt><dd>{preview.after ? <>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.after.plannedStartAt))} · {formatCompactMinutes(preview.after.plannedDurationMinutes)}</> : '课程信息未完整返回，请重新准备'}</dd></div></>}
+    </dl>
+    {!isExecuted && <><p>确认时会再次检查课程是否有变化及时间是否冲突；已记录的课程不能在这里修改。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending || (!isCancel && !preview.after)}>{isPending ? '正在提交…' : isCancel ? '确认取消课程' : '确认更新课程'}</button></>}
+  </section>
+}
+
+function KnowledgeRuleCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentKnowledgeRuleCandidate; isPending: boolean; onExecute: () => void }) {
+  const preview = candidate.preview
+  if (!preview) return null
+  const isExecuted = candidate.status === 'EXECUTED'
+  return <section className="agent-candidate-card">
+    <div className="agent-candidate-heading"><span><small>规则建议</small><h2>{isExecuted ? '规则已保存' : '待你确认的规则'}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <dl>
+      <div><dt>标题</dt><dd>{preview.title}</dd></div>
+      <div><dt>规则</dt><dd>{preview.content}</dd></div>
+    </dl>
+    {!isExecuted && <><p>确认后助手会参考这条规则回答问题，不会改变已生效的薪资计算方式。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在保存…' : '确认保存规则'}</button></>}
+  </section>
+}
+
+function CatalogCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentCatalogMutationCandidate; isPending: boolean; onExecute: () => void }) {
+  const { preview } = candidate
+  if (!preview) return null
+  const isExecuted = candidate.status === 'EXECUTED'
+  const action = preview.type.startsWith('CREATE') ? '新增' : preview.afterStatus === 'INACTIVE' ? '归档/停用' : '更新'
+  return <section className="agent-candidate-card">
+    <div className="agent-candidate-heading"><span><small>教学资料</small><h2>{isExecuted ? '教学资料已更新' : `待你确认的${preview.entityLabel}变更`}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <dl>
+      <div><dt>操作</dt><dd>{action}{preview.entityLabel}</dd></div>
+      {preview.beforeDisplay && <div><dt>变更前</dt><dd>{preview.beforeDisplay}</dd></div>}
+      <div><dt>变更后</dt><dd>{preview.afterDisplay}</dd></div>
+      <div><dt>状态</dt><dd>{preview.beforeStatus ? `${statusLabel(preview.beforeStatus)} → ${statusLabel(preview.afterStatus)}` : statusLabel(preview.afterStatus)}</dd></div>
+    </dl>
+    {!isExecuted && <><p>确认后才会更新教学资料；排课、已确认课时和薪资记录不会被修改。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在更新…' : `确认${action}`}</button></>}
+  </section>
+}
+
+function statusLabel(status: string) {
+  return status === 'ACTIVE' ? '启用' : '归档/停用'
+}
+
+function RecurringCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentRecurringScheduleCandidate; isPending: boolean; onExecute: () => void }) {
+  const { preview } = candidate
+  if (!preview) return null
+  const { schedule } = preview
+  const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
+  const students = preview.participants.map((student) => student.displayName).join('、')
+  const isExecuted = candidate.status === 'EXECUTED'
+  const hasConflicts = schedule.conflicts.length > 0
+  return <section className="agent-candidate-card">
+    <div className="agent-candidate-heading"><span><small>周期排课</small><h2>{isExecuted ? '周期排课已创建' : hasConflicts ? '周期排课存在冲突' : '待你确认的周期排课'}</h2></span><i>{isExecuted ? '✓' : hasConflicts ? '!' : '↻'}</i></div>
+    <dl>
+      <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
+      <div><dt>学生</dt><dd>{students}</dd></div>
+      <div><dt>周期</dt><dd>{schedule.effectiveFrom} 至 {schedule.effectiveUntil} · 每周{schedule.weekdays.map((day) => weekdayLabels[day - 1]).join('、')}</dd></div>
+      <div><dt>生成课程</dt><dd>{schedule.occurrenceCount} 节 · {schedule.occurrences[0] ? formatCompactMinutes(schedule.occurrences[0].plannedDurationMinutes) + ' / 节' : '暂无可创建的课程'}</dd></div>
+    </dl>
+    {hasConflicts
+      ? <p>发现 {schedule.conflicts.length} 处时间冲突，请调整后重新生成候选。</p>
+      : !isExecuted && <><p>确认后会再次检查时间冲突，并一次性创建 {schedule.occurrenceCount} 节独立课程。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending || !schedule.occurrences.length}>{isPending ? '正在创建…' : `确认创建 ${schedule.occurrenceCount} 节课程`}</button></>}
+  </section>
+}
+
+function ConfirmationCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentConfirmationCandidate; isPending: boolean; onExecute: () => void }) {
+  const { preview } = candidate
+  if (!preview) return null
+  const attendees = preview.lesson.participants.filter((student) => preview.actualAttendeeStudentIds.includes(student.id)).map((student) => student.displayName).join('、') || '无到课学生'
+  const isExecuted = candidate.status === 'EXECUTED'
+  const amount = preview.performancePay.amountFen == null ? '待规则处理' : `¥${(preview.performancePay.amountFen / 100).toFixed(2)}`
+  return <section className="agent-candidate-card">
+    <div className="agent-candidate-heading"><span><small>课后记录</small><h2>{isExecuted ? '课后事实已提交' : '待你确认的课后事实'}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <dl>
+      <div><dt>课程</dt><dd>{preview.lesson.subject.name} · {preview.lesson.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
+      <div><dt>到课</dt><dd>{attendees}</dd></div>
+      <div><dt>实际时长</dt><dd>{formatCompactMinutes(preview.actualDurationMinutes)}</dd></div>
+      <div><dt>计入课时</dt><dd>义务 {formatCompactMinutes(preview.obligationMinutes)} · 绩效 {formatCompactMinutes(preview.performanceMinutes)}</dd></div>
+      <div><dt>绩效课酬预览</dt><dd>{amount}</dd></div>
+    </dl>
+    {!isExecuted && <><p>确认后会检查课程是否有变化，再按你的薪资规则计算课时与课酬。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在提交…' : '确认提交课后事实'}</button></>}
+  </section>
+}
+

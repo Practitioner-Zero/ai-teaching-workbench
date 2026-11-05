@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:teaching_workbench;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  flyway:
+    enabled: true
+    # Production V9 uses PostgreSQL-only TIMESTAMPTZ and an expression index.
+    # H2 applies the equivalent repeatable test migration instead.
+    target: 8
+
+app:
+  auth:
+    enabled: false

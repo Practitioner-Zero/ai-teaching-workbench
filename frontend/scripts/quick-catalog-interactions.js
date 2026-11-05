@@ -1,0 +1,57 @@
+async (page) => {
+  const checks = []
+  const assert = (condition, message) => { if (!condition) throw new Error(message); checks.push(message) }
+  const hasNoHorizontalOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+  await page.getByRole('button', { name: '＋ 排一节课', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  assert(await dialog.getByText('常用班组', { exact: true }).count() === 0, 'one-to-one hides group shortcuts')
+  await dialog.getByRole('button', { name: '班课', exact: true }).click()
+  assert(await dialog.getByText('常用班组', { exact: true }).count() === 1, 'group lesson reveals group shortcuts')
+  await dialog.getByRole('button', { name: '一对一', exact: true }).click()
+  await dialog.locator('.themed-select-trigger').click()
+  await page.getByRole('option', { name: '数学', exact: true }).click()
+  await dialog.getByRole('button', { name: '测试学生甲' }).click()
+  await dialog.getByRole('textbox', { name: '日期', exact: true }).fill('2026-10-14')
+  await dialog.getByRole('textbox', { name: '开始时间', exact: true }).fill('13:30')
+  await dialog.getByRole('button', { name: '90 分钟', exact: true }).click()
+
+  await dialog.getByRole('button', { name: '新增学生', exact: true }).click()
+  await dialog.getByRole('textbox', { name: '新学生姓名' }).fill('测试学生丙')
+  await dialog.getByRole('textbox', { name: '学生备注' }).fill('初一')
+  await dialog.getByRole('button', { name: '添加并选中', exact: true }).click()
+  await dialog.getByRole('alert').waitFor()
+  assert((await dialog.innerText()).includes('暂时无法完成'), 'student create failure shows safe actionable message')
+  assert(await dialog.getByRole('textbox', { name: '新学生姓名' }).inputValue() === '测试学生丙', 'student create failure retains new student name')
+  assert(await dialog.getByRole('textbox', { name: '开始时间', exact: true }).inputValue() === '13:30', 'student create failure retains lesson time')
+  assert(await dialog.locator('input[type=number]').inputValue() === '90', 'student create failure retains lesson duration')
+
+  await dialog.getByRole('button', { name: '添加并选中', exact: true }).click()
+  await dialog.getByText('已添加并选中“测试学生丙”', { exact: true }).waitFor()
+  assert((await dialog.locator('.selection-summary').innerText()).includes('测试学生丙'), 'created student is selected automatically')
+  assert(await dialog.getByRole('textbox', { name: '开始时间', exact: true }).inputValue() === '13:30', 'successful student create keeps lesson time')
+
+  await dialog.getByRole('button', { name: '新增科目', exact: true }).click()
+  await dialog.getByRole('textbox', { name: '新科目名称' }).fill('物理')
+  assert(await hasNoHorizontalOverflow(), '390px subject quick create has no horizontal overflow')
+  await page.screenshot({ path: 'output/playwright/quick-subject-create-390.png' })
+  await dialog.getByRole('button', { name: '添加并选中', exact: true }).click()
+  await dialog.getByText('已添加并选中“物理”', { exact: true }).waitFor()
+  assert((await dialog.locator('.themed-select-trigger').innerText()).includes('物理'), 'created subject is selected automatically')
+  assert(await dialog.getByRole('textbox', { name: '日期', exact: true }).inputValue() === '2026-10-14', 'quick create keeps lesson date')
+  assert(await dialog.getByRole('textbox', { name: '开始时间', exact: true }).inputValue() === '13:30', 'quick create keeps lesson time')
+  assert(await dialog.locator('input[type=number]').inputValue() === '90', 'quick create keeps lesson duration')
+
+  const studentRequest = page.dailyFlowFixture.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/students')).at(-1)
+  const subjectRequest = page.dailyFlowFixture.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/subjects')).at(-1)
+  assert(studentRequest.body.displayName === '测试学生丙' && studentRequest.body.disambiguationNote === '初一', 'student quick create uses catalog contract')
+  assert(subjectRequest.body.name === '物理', 'subject quick create uses catalog contract')
+
+  await page.setViewportSize({ width: 320, height: 740 })
+  await dialog.getByRole('button', { name: '新增学生', exact: true }).click()
+  await dialog.getByRole('textbox', { name: '新学生姓名' }).fill('窄屏学生')
+  assert(await hasNoHorizontalOverflow(), '320px student quick create has no horizontal overflow')
+  await page.screenshot({ path: 'output/playwright/quick-student-create-320.png' })
+  assert(page.dailyFlowFixture.errors.length === 0, `no runtime errors: ${JSON.stringify(page.dailyFlowFixture.errors)}`)
+  assert(page.dailyFlowFixture.unknownRequests.length === 0, 'no unexpected API calls')
+  return { checks, requests: page.dailyFlowFixture.requests.length }
+}

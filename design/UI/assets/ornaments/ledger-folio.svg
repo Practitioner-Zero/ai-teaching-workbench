@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="121" height="84" viewBox="3 13 121 84" fill="none">
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 27C25 17 44 18 61 27C76 18 96 17 116 26L118 84C97 76 78 77 61 87C43 77 24 76 7 83L5 27Z" fill="#174F37" opacity="0.1"/>
+    <path d="M9 22C27 14 44 15 60 24V81C44 72 27 71 10 78L9 22Z" fill="#FFF4DB" stroke="#174F37" stroke-opacity="0.72" stroke-width="1.8"/>
+    <path d="M60 24C76 15 95 14 113 22L112 78C95 71 77 72 60 81V24Z" fill="#FFF9E9" stroke="#174F37" stroke-opacity="0.72" stroke-width="1.8"/>
+    <path d="M60 25V80" stroke="#B98B5A" stroke-width="2" opacity="0.82"/>
+    <path d="M14 28C29 22 43 23 55 29M14 35C28 30 42 31 54 36M14 43C28 39 41 40 53 45M14 52C27 48 39 49 51 54M14 62C27 58 39 59 50 64" stroke="#174F37" stroke-width="1.25" opacity="0.28"/>
+    <path d="M66 29C79 22 93 21 107 27M66 36C79 30 93 29 106 34M66 44C80 38 93 37 106 42M66 53C79 48 92 47 105 51M66 62C79 57 91 56 104 60" stroke="#174F37" stroke-width="1.25" opacity="0.28"/>
+    <path d="M27 18C36 16 47 18 57 23" stroke="#FFFDF8" stroke-width="1.4" opacity="0.82"/>
+    <path d="M65 23C76 17 91 16 103 20" stroke="#FFFFFF" stroke-width="1.4" opacity="0.7"/>
+    <path d="M31 73C40 73 51 77 60 82C70 77 82 73 93 73" stroke="#174F37" stroke-width="1.2" opacity="0.34"/>
+
+    <path d="M111 31H121V42H112L111 31Z" fill="#3A6FA8" stroke="#174F37" stroke-opacity="0.24" stroke-width="1"/>
+    <path d="M112 44H122V55H112V44Z" fill="#C17A2A" stroke="#174F37" stroke-opacity="0.24" stroke-width="1"/>
+    <path d="M111 57H120V68H111V57Z" fill="#51765F" stroke="#174F37" stroke-opacity="0.24" stroke-width="1"/>
+    <path d="M110 70H119V80H111L110 70Z" fill="#A8614F" stroke="#174F37" stroke-opacity="0.24" stroke-width="1"/>
+    <path d="M114 33H119M115 46H120M114 59H118M113 72H117" stroke="#FFFDF8" stroke-width="1" opacity="0.45"/>
+
+    <g transform="rotate(-36 92 76)">
+      <rect x="73" y="72" width="39" height="8" rx="3.5" fill="#C66C43" stroke="#174F37" stroke-opacity="0.45" stroke-width="1.2"/>
+      <rect x="77" y="73.4" width="24" height="1.6" rx="0.8" fill="#FFF4DB" opacity="0.58"/>
+      <rect x="70" y="72" width="7" height="8" rx="2.5" fill="#B98B5A" stroke="#174F37" stroke-opacity="0.34" stroke-width="1"/>
+      <path d="M112 72L121 76L112 80V72Z" fill="#E8C79A" stroke="#174F37" stroke-opacity="0.48" stroke-width="1"/>
+      <path d="M118.2 74.8L121 76L118.2 77.2V74.8Z" fill="#174F37" opacity="0.8"/>
+    </g>
+
+    <circle cx="18" cy="84" r="2" fill="#B98B5A" opacity="0.62"/>
+    <path d="M22 85C30 87 38 89 45 94" stroke="#B98B5A" stroke-width="1.5" opacity="0.46"/>
+  </g>
+</svg>

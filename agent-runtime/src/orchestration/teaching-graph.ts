@@ -1,0 +1,136 @@
+import { AIMessage, ToolMessage, mapChatMessagesToStoredMessages, mapStoredMessagesToChatMessages, type BaseMessage } from '@langchain/core/messages';
+import { z } from 'zod';
+import type { RunnableConfig } from '@langchain/core/runnables';
+import type { StructuredToolInterface } from '@langchain/core/tools';
+import { Annotation, END, MessagesAnnotation, START, StateGraph } from '@langchain/langgraph';
+import { candidateKey } from './tool-results.js';
+import { businessFailureMessage } from '../domain/user-errors.js';
+import { modelUsage } from '../models/model-runtime.js';
+import { prepareModelContext } from '../context/model-context.js';
+
+const State = Annotation.Root({
+  ...MessagesAnnotation.spec,
+  rounds: Annotation<number>({ reducer: (_old, next) => next, default: () => 0 }),
+  calls: Annotation<number>({ reducer: (_old, next) => next, default: () => 0 }),
+  tokens: Annotation<number>({ reducer: (_old, next) => next, default: () => 0 }),
+  receipts: Annotation<Record<string, { content: string; failed: boolean }>>({ reducer: (old, next) => ({ ...old, ...next }), default: () => ({}) }),
+});
+type Model = { invoke(messages: BaseMessage[], config?: RunnableConfig): Promise<BaseMessage> };
+const receiptSchema = z.object({ content: z.string(), failed: z.boolean() }).strict();
+export const graphCheckpointSchema = z.object({
+  version: z.literal(1), phase: z.enum(['reason', 'tools', 'done']),
+  messages: z.array(z.object({ type: z.string(), data: z.object({
+    content: z.string(), role: z.string().optional(), name: z.string().optional(),
+    tool_call_id: z.string().optional(), additional_kwargs: z.record(z.string(), z.unknown()).optional(),
+    response_metadata: z.record(z.string(), z.unknown()).optional(), id: z.string().optional(),
+  }).passthrough() })),
+  rounds: z.number().int().min(0).max(10), calls: z.number().int().min(0).max(40),
+  tokens: z.number().int().nonnegative().optional(),
+  receipts: z.record(z.string(), receiptSchema), pending: z.string().optional(),
+}).strict();
+export type GraphCheckpoint = z.infer<typeof graphCheckpointSchema>;
+export type GraphPersistence = { checkpoint?: GraphCheckpoint; save: (checkpoint: GraphCheckpoint) => Promise<void> };
+// Only reads and backend-idempotent preparation may be replayed after an uncertain outcome.
+const replayable = new Set(['request_clarification', 'get_knowledge_rules', 'get_teaching_summary',
+  'get_workspace_catalog', 'get_pending_lessons', 'get_scheduled_lessons', 'create_lesson_candidate',
+  'create_lesson_mutation_candidate', 'create_confirmation_candidate', 'create_recurring_schedule_candidate',
+  'create_student_candidate', 'update_student_candidate', 'create_subject_candidate', 'update_subject_candidate',
+  'create_knowledge_rule_candidate']);
+export function canResumeGraph(checkpoint: GraphCheckpoint): boolean {
+  if (!checkpoint.pending) return true;
+  const messages = mapStoredMessagesToChatMessages(checkpoint.messages.map(message => ({ ...message, data: {
+    ...message.data, role: message.data.role, name: message.data.name, tool_call_id: message.data.tool_call_id,
+  } })));
+  const last = messages.at(-1);
+  return !!last && AIMessage.isInstance(last) && !!last.tool_calls?.some(call =>
+    candidateKey('loop', call.name, call.args) === checkpoint.pending && replayable.has(call.name));
+}
+
+/** Explicit bounded model → sequential tools → model loop; business writes remain approvals. */
+export function createTeachingGraph(model: Model, tools: StructuredToolInterface[], prompt: string, persistence?: GraphPersistence) {
+  const directory = new Map(tools.map((item) => [item.name, item]));
+  const restored = persistence?.checkpoint ? graphCheckpointSchema.parse(persistence.checkpoint) : undefined;
+  const save = async (state: typeof State.State, phase: GraphCheckpoint['phase'], pending?: string) => {
+    try {
+      await persistence?.save(graphCheckpointSchema.parse({ version: 1, phase, messages: mapChatMessagesToStoredMessages(state.messages), rounds: state.rounds, calls: state.calls, tokens: state.tokens, receipts: state.receipts, ...(pending ? { pending } : {}) }));
+    } catch (error) {
+      if (isControlFailure(error)) throw error;
+      throw Object.assign(new Error('Graph checkpoint unavailable'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
+    }
+  };
+  return new StateGraph(State)
+    .addNode('restore', () => restored ? { messages: mapStoredMessagesToChatMessages(restored.messages.map(message => ({ ...message, data: {
+      ...message.data, role: message.data.role, name: message.data.name, tool_call_id: message.data.tool_call_id,
+    } }))), rounds: restored.rounds, calls: restored.calls, tokens: restored.tokens ?? 0, receipts: restored.receipts } : {})
+    .addNode('reason', async (state, config) => {
+      config.signal?.throwIfAborted();
+      if (state.rounds >= 10) throw Object.assign(new Error('Agent iteration budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
+      if (state.tokens >= 120_000) throw Object.assign(new Error('Model token budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
+      const input = await prepareModelContext(prompt, state.messages);
+      config.signal?.throwIfAborted();
+      const response = await model.invoke(input, config);
+      const tokens = state.tokens + (modelUsage(response).totalTokens ?? 0);
+      if (tokens >= 120_000) {
+        // Persist the consumed budget before stopping; recovery must not reset it.
+        await save({ ...state, tokens, rounds: state.rounds + 1 }, 'reason');
+        throw Object.assign(new Error('Model token budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
+      }
+      if ('finish_reason' in response.response_metadata && response.response_metadata.finish_reason === 'length') throw Object.assign(new Error('Model output truncated'), { code: 'AGENT_OUTPUT_INCOMPLETE' });
+      const calls = state.calls + (AIMessage.isInstance(response) ? response.tool_calls?.length ?? 0 : 0);
+      if (calls > 40) throw Object.assign(new Error('Tool budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
+      await save({ ...state, messages: [...state.messages, response], rounds: state.rounds + 1, calls, tokens }, AIMessage.isInstance(response) && response.tool_calls?.length ? 'tools' : 'done');
+      return { messages: [response], rounds: state.rounds + 1, calls, tokens };
+    })
+    .addNode('tools', async (state, config) => {
+      const last = state.messages.at(-1);
+      if (!last || !AIMessage.isInstance(last)) throw new Error('Expected AI tool request');
+      const messages: ToolMessage[] = [];
+      const receipts = { ...state.receipts };
+      let calls = state.calls;
+      for (const call of last.tool_calls ?? []) {
+        config.signal?.throwIfAborted();
+        if (!call.id) throw new Error('Missing tool call identity');
+        const key = candidateKey('loop', call.name, call.args);
+        let receipt = receipts[key];
+        if (!receipt) {
+          if (restored?.pending === key && !replayable.has(call.name))
+            throw Object.assign(new Error('Tool outcome requires reconciliation'), { code: 'AGENT_TOOL_OUTCOME_UNKNOWN' });
+          await save({ ...state, calls, receipts }, 'tools', key);
+          try {
+            const selected = directory.get(call.name);
+            if (!selected) throw Object.assign(new Error('Unknown capability'), { status: 400 });
+            const result = await selected.invoke(call.args, config);
+            receipt = { content: typeof result === 'string' ? result : JSON.stringify(result), failed: false };
+          } catch (error) {
+            config.signal?.throwIfAborted();
+            if (isControlFailure(error)) throw error;
+            const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : 0;
+            if (status === 401 || status === 403) throw error;
+            if (persistence && !replayable.has(call.name) && directory.has(call.name))
+              throw Object.assign(new Error('Tool outcome requires reconciliation'), { code: 'AGENT_TOOL_OUTCOME_UNKNOWN' });
+            config.signal?.throwIfAborted();
+            const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+            receipt = { content: JSON.stringify({ kind: 'TOOL_FAILURE', tool: call.name, message: businessFailureMessage(status, code), completed: false }), failed: true };
+          }
+          receipts[key] = receipt;
+          await save({ ...state, calls, receipts }, 'tools');
+        }
+        messages.push(new ToolMessage({ content: receipt.content, tool_call_id: call.id, name: call.name, status: receipt.failed ? 'error' : 'success' }));
+      }
+      await save({ ...state, messages: [...state.messages, ...messages], calls, receipts }, 'reason');
+      return { messages, calls, receipts };
+    })
+    .addEdge(START, 'restore')
+    .addConditionalEdges('restore', () => restored?.phase === 'done' ? END : restored?.phase === 'tools' ? 'tools' : 'reason', ['reason', 'tools', END])
+    .addConditionalEdges('reason', (state) => {
+      const last = state.messages.at(-1);
+      return last && AIMessage.isInstance(last) && last.tool_calls?.length ? 'tools' : END;
+    }, ['tools', END])
+    .addEdge('tools', 'reason')
+    .compile();
+}
+
+export function isControlFailure(error: unknown): boolean {
+  return error instanceof Error && (['AbortError', 'TimeoutError'].includes(error.name) ||
+    ('code' in error && typeof error.code === 'string' && error.code.startsWith('AGENT_')));
+}

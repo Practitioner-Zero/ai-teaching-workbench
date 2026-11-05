@@ -1,0 +1,39 @@
+{
+  "name": "teacher-workbench-agent-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20 <21"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "eval:rules": "tsx src/retrieval/rule-ranking.eval.ts",
+    "eval:llama": "tsx src/retrieval/llama-retrieval.eval.ts",
+    "test:llama-integration": "tsx --test src/retrieval/llama-hybrid.integration.test.ts",
+    "test:retrieval": "tsx --test src/retrieval/rule-ranking.test.ts src/retrieval/knowledge-retrieval.test.ts src/retrieval/milvus-rule-index.test.ts src/retrieval/http-reranker.test.ts src/retrieval/llama-retriever.test.ts",
+    "test:context": "tsx --test src/context/model-context.test.ts src/orchestration/teaching-graph.test.ts src/models/model-runtime.test.ts",
+    "test:redis": "tsx --test src/infrastructure/redis-control.integration.test.ts src/infrastructure/redis-http.integration.test.ts",
+    "test": "tsx --test src/infrastructure/backend-client.test.ts src/context/session-store.test.ts src/agent/agent.service.test.ts src/agent/agent.http.test.ts src/agent/stream.test.ts src/domain/teaching-summary.test.ts src/orchestration/teaching-graph.test.ts src/infrastructure/run-store.test.ts src/models/domain-model.test.ts src/models/model-runtime.test.ts src/infrastructure/redis-control.test.ts src/retrieval/ollama-embeddings.test.ts src/retrieval/milvus-rule-index.test.ts src/retrieval/knowledge-retrieval.test.ts src/orchestration/teaching-coordinator.test.ts src/retrieval/http-reranker.test.ts src/retrieval/rule-ranking.test.ts src/retrieval/llama-retriever.test.ts"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.1.17",
+    "@langchain/langgraph": "^1.1.7",
+    "@langchain/openai": "^1.1.7",
+    "@nestjs/common": "^11.1.6",
+    "@nestjs/core": "^11.1.6",
+    "@nestjs/platform-fastify": "^11.1.6",
+    "dotenv": "^16.6.1",
+    "redis": "^5.12.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.3",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}
