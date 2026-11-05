@@ -1,0 +1,151 @@
+// Runs only with daily-flow-browser.js; never connects to a real backend or database.
+async (page) => {
+  const checks = []
+  const assert = (condition, message) => { if (!condition) throw new Error(message); checks.push(message) }
+  const fixture = page.dailyFlowFixture
+  const previews = []
+  const creates = []
+  let failPreview = true
+  let conflicts = false
+  let failedCreates = 0
+  let holdPreview = false
+  let holdCreate = false
+  let releasePreview
+  let releaseCreate
+  const occurrences = (body) => ['2026-10-20', '2026-10-27'].map((date) => ({ plannedStartAt: `${date}T${String(Number(body.plannedStartTime.slice(0, 2)) - 8).padStart(2, '0')}${body.plannedStartTime.slice(2)}:00.000Z`, plannedDurationMinutes: body.plannedDurationMinutes }))
+  await page.context().route('**/api/workspaces/fixture/recurring-schedules**', async (route) => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    const json = (payload, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) })
+    if (request.method() !== 'POST') throw new Error('Unexpected recurring request')
+    if (request.url().endsWith('/preview')) {
+      previews.push(body)
+      if (failPreview) { failPreview = false; return json({ code: 'SERVICE_UNAVAILABLE', message: '预览暂不可用，请重试。' }, 503) }
+      if (holdPreview) await new Promise((resolve) => { releasePreview = resolve })
+      return json({ effectiveFrom: body.effectiveFrom, effectiveUntil: body.effectiveUntil, weekdays: body.weekdays, occurrenceCount: 2, occurrences: occurrences(body), conflicts: conflicts ? [{ plannedStartAt: occurrences(body)[0].plannedStartAt, conflictingLessonId: 'future', conflictingLessonStartAt: fixture.lessons[1].plannedStartAt }] : [] })
+    }
+    creates.push({ body, key: request.headers()['idempotency-key'] })
+    if (holdCreate) await new Promise((resolve) => { releaseCreate = resolve })
+    if (failedCreates++ < 2) return json({ code: 'SERVICE_UNAVAILABLE', message: '生成暂未完成，请重试。', traceId: 'recurring-fixture' }, 503)
+    const lessons = occurrences(body).map((item, index) => ({ id: `recurring-${index}`, recurringScheduleId: 'new-schedule', subject: fixture.bootstrap.subjects.find((subject) => subject.id === body.subjectId), lessonType: body.lessonType, participants: fixture.bootstrap.students.filter((student) => body.participantIds.includes(student.id)), ...item, status: 'SCHEDULED', source: 'RECURRING', version: 0 }))
+    fixture.lessons.push(...lessons)
+    return json({ recurringScheduleId: 'new-schedule', createdLessonCount: lessons.length, lessons })
+  })
+  const dialog = page.getByRole('dialog')
+  const form = () => dialog.locator('#recurring-lesson-form')
+  const previewButton = () => dialog.getByRole('button', { name: '预览排课', exact: true })
+  const createButton = () => dialog.getByRole('button', { name: '确认生成 2 节课', exact: true })
+  const screenshot = async (path) => {
+    if (await dialog.count()) await page.locator('.bottom-sheet').evaluate(async (element) => { await Promise.all(element.getAnimations().map((animation) => animation.finished)) })
+    await page.screenshot({ path })
+  }
+  const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+  await page.goto('http://127.0.0.1:5179/calendar?date=2026-10-13&view=day')
+  await page.getByRole('button', { name: /周期排课/ }).click()
+  await dialog.getByRole('heading', { name: '新增周期课', exact: true }).waitFor()
+  assert(await dialog.getByText('常用班组', { exact: true }).count() === 0, 'one-to-one does not display group picker')
+  await dialog.getByRole('button', { name: '班课', exact: true }).click()
+  await dialog.getByText('常用班组', { exact: true }).waitFor()
+  await dialog.getByRole('combobox').first().selectOption('g1')
+  assert(await dialog.locator('.student-choice[aria-pressed=true]').count() === 2, 'group picker selects stable group participant IDs')
+  await dialog.getByRole('button', { name: '一对一', exact: true }).click()
+  assert(await dialog.getByText('常用班组', { exact: true }).count() === 0, 'switching to one-to-one hides group picker')
+  await dialog.getByRole('combobox').last().selectOption('subject1')
+  await dialog.getByRole('button', { name: '测试学生乙', exact: true }).click()
+  await dialog.getByRole('button', { name: '周二', exact: true }).click()
+  await dialog.locator('input[type=date]').first().fill('2026-10-20')
+  await dialog.locator('input[type=date]').last().fill('2026-10-27')
+  await dialog.locator('input[type=time]').fill('')
+  await previewButton().click()
+  await dialog.getByText('请选择开始时间。', { exact: true }).waitFor()
+  assert(previews.length === 0 && creates.length === 0, 'missing time cannot preview or create')
+  await dialog.locator('input[type=time]').fill('18:00')
+  await dialog.locator('input[type=date]').last().fill('2026-10-19')
+  await previewButton().click()
+  await dialog.getByText('请选择有效的开始和结束日期。', { exact: true }).waitFor()
+  assert(previews.length === 0, 'reversed date range does not send request')
+  await dialog.locator('input[type=date]').last().fill('2026-10-27')
+  await previewButton().click()
+  await dialog.getByRole('alert').getByText('预览暂不可用，请重试。', { exact: true }).waitFor()
+  assert(await dialog.locator('input[type=time]').inputValue() === '18:00', 'preview failure preserves time')
+  assert(await dialog.locator('.student-choice').filter({ hasText: '测试学生乙' }).getAttribute('aria-pressed') === 'true', 'preview failure preserves student')
+  holdPreview = true
+  await previewButton().click()
+  await dialog.getByRole('button', { name: '正在预览…', exact: true }).waitFor()
+  assert(await dialog.locator('input[type=time]').isDisabled(), 'preview locks time input against stale results')
+  assert(await dialog.getByRole('button', { name: '周三', exact: true }).isDisabled(), 'preview locks weekday buttons')
+  assert(await dialog.getByRole('button', { name: '班课', exact: true }).isDisabled(), 'preview locks lesson type')
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  assert(await dialog.count() === 1, 'pending preview cannot close sheet')
+  await form().evaluate((element) => element.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  assert(previews.length === 2 && creates.length === 0, 'pending preview cannot double submit or create')
+  if (!releasePreview) throw new Error('Preview request did not reach fixture')
+  releasePreview(); holdPreview = false
+  await createButton().waitFor()
+  assert(await dialog.locator('input[type=time]').isEnabled(), 'preview completion unlocks inputs')
+  assert(creates.length === 0, 'preview never automatically creates schedule')
+  await dialog.locator('input[type=time]').fill('18:30')
+  assert(await createButton().count() === 0, 'changing form invalidates old preview')
+  conflicts = true
+  await previewButton().click()
+  await dialog.getByText('发现 1 处时间冲突，请调整日期或时间。', { exact: true }).waitFor()
+  assert(await createButton().isDisabled() && creates.length === 0, 'conflicting preview cannot create schedule')
+  await dialog.locator('input[type=time]').fill('19:00')
+  conflicts = false
+  await previewButton().click()
+  await createButton().click()
+  await dialog.getByRole('alert').getByText('生成暂未完成，请重试。', { exact: true }).waitFor()
+  assert(await dialog.locator('input[type=time]').inputValue() === '19:00', 'create failure keeps current form')
+  assert(await createButton().isEnabled(), 'create failure offers same-request retry')
+  await createButton().click()
+  await dialog.getByRole('alert').getByText('生成暂未完成，请重试。', { exact: true }).waitFor()
+  assert(creates.length === 2 && creates[0].key && creates[0].key === creates[1].key && JSON.stringify(creates[0].body) === JSON.stringify(creates[1].body), 'unchanged retry reuses idempotency key and exact payload')
+  await dialog.locator('input[type=time]').fill('19:30')
+  await previewButton().click()
+  await createButton().waitFor()
+  await dialog.locator('.recurring-preview').scrollIntoViewIfNeeded()
+  assert((await dialog.locator('.recurring-preview').innerText()).includes('19:30'), 'new preview displays updated time')
+  assert(await noOverflow(), '390px recurring form has no horizontal overflow')
+  await screenshot('output/playwright/recurring-preview-390.png')
+  await page.setViewportSize({ width: 320, height: 740 })
+  assert(await noOverflow(), '320px recurring form has no horizontal overflow')
+  await screenshot('output/playwright/recurring-preview-320.png')
+  holdCreate = true
+  await createButton().click()
+  await dialog.getByRole('button', { name: '正在生成…', exact: true }).waitFor()
+  assert(await dialog.locator('input[type=time]').isDisabled(), 'creation locks form inputs')
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  assert(await dialog.count() === 1, 'pending creation cannot close sheet')
+  await form().evaluate((element) => element.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  assert(creates.length === 3 && creates[2].key !== creates[1].key, 'edited request receives new idempotency key and pending submission is not duplicated')
+  if (!releaseCreate) throw new Error('Create request did not reach fixture')
+  releaseCreate(); holdCreate = false
+  await dialog.waitFor({ state: 'detached' })
+  await page.getByText('周期排课已生成 2 节课', { exact: true }).waitFor()
+  await page.locator('.week-day-group article.lesson-card').first().waitFor()
+  assert(await page.getByRole('tab', { name: '周', exact: true }).getAttribute('aria-selected') === 'true', 'success opens week view')
+  assert(await page.locator('.date-navigator input[type=date]').inputValue() === '2026-10-20', 'success locates first returned course date')
+  assert((await page.locator('.week-day-list').innerText()).includes('19:30'), 'created course is visible in calendar')
+  const saved = creates[2].body
+  assert(saved.subjectId === 'subject1' && saved.participantIds.join(',') === 's2' && saved.lessonType === 'ONE_TO_ONE' && saved.weekdays.join(',') === '2', 'create uses stable subject, student and weekday IDs')
+  assert(saved.plannedStartTime === '19:30' && saved.plannedDurationMinutes === 60 && saved.effectiveFrom === '2026-10-20' && saved.effectiveUntil === '2026-10-27', 'create matches confirmed preview dates and time')
+  assert(Object.keys(saved).sort().join(',') === 'effectiveFrom,effectiveUntil,lessonType,participantIds,plannedDurationMinutes,plannedStartTime,subjectId,weekdays', 'recurring request contract remains unchanged')
+  assert(fixture.lessons.length === 5, 'only successful creation adds exactly two courses')
+  const bounds = await page.locator('.saved-lesson-notice').boundingBox()
+  assert(bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height, 'success feedback is visible without scrolling')
+  assert(await noOverflow(), '320px recurring success has no horizontal overflow')
+  await screenshot('output/playwright/recurring-saved-320.png')
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert(await noOverflow(), '390px recurring success has no horizontal overflow')
+  await screenshot('output/playwright/recurring-saved-390.png')
+  await page.getByRole('button', { name: '知道了', exact: true }).click()
+  assert(await page.getByText('周期排课已生成 2 节课', { exact: true }).count() === 0, 'success notice is dismissible')
+  await page.getByRole('button', { name: /周期排课/ }).click()
+  assert(await dialog.getByRole('combobox').inputValue() === '' && await dialog.locator('.student-choice[aria-pressed=true]').count() === 0, 'reopening clears previous course details')
+  assert(await dialog.locator('.recurring-preview').count() === 0, 'reopening clears previous preview')
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  assert(creates.length === 3, 'closing fresh form never creates courses')
+  assert(fixture.errors.length === 0, `no runtime errors: ${JSON.stringify(fixture.errors)}`)
+  assert(fixture.unknownRequests.length === 0, 'no unexpected API requests')
+  return { checks, previewRequests: previews.length, createAttempts: creates.length, errors: fixture.errors }
+}

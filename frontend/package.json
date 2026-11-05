@@ -1,0 +1,41 @@
+{
+  "name": "teacher-workbench-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@10.29.3",
+  "engines": {
+    "node": ">=20 <21"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --pretty false",
+    "android:add": "cap add android",
+    "android:sync": "pnpm build && cap sync android",
+    "android:open": "cap open android",
+    "android:apk:debug": "pnpm android:sync && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@ai-sdk/react": "3.0.314",
+    "@capacitor/android": "^7.6.8",
+    "@capacitor/core": "^7.6.8",
+    "@radix-ui/react-popover": "1.3.1",
+    "@radix-ui/react-select": "2.4.1",
+    "@tanstack/react-query": "5.101.4",
+    "ai": "6.0.311",
+    "react": "19.2.8",
+    "react-day-picker": "10.0.2",
+    "react-dom": "19.2.8",
+    "react-router-dom": "7.18.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.8",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.3"
+  }
+}

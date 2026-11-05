@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: ai-teaching-workbench
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    enabled: true
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  type-handlers-package: com.example.teachingworkbench.shared.config
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+server:
+  port: ${SERVER_PORT:8080}
+
+app:
+  agent:
+    # 与 Agent Runtime 使用同一份 32 字节随机值（64 位小写十六进制）；不提供默认凭据。
+    service-token: ${TEACHING_AGENT_SERVICE_TOKEN:}
+  auth:
+    enabled: ${AUTH_ENABLED:true}
+    # 外部 HTTPS 试用时设置 AUTH_COOKIE_SECURE=true，禁止登录态通过明文 HTTP 发送。
+    cookie-secure: ${AUTH_COOKIE_SECURE:false}

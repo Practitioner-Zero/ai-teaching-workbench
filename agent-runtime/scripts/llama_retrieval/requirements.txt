@@ -1,0 +1,4 @@
+fastapi==0.119.1
+uvicorn==0.38.0
+llama-index-core==0.14.25
+llama-index-retrievers-bm25==0.8.0

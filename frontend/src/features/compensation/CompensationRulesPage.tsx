@@ -1,0 +1,93 @@
+import { ValueSelect, DateTimeControl } from "../../components/ThemedControls"
+import { useMemo, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { compensationRuleApi } from '../../api/client'
+import { getRequestError } from '../../api/errors'
+import { queryKeys } from '../../api/queryKeys'
+import type { BottomSalaryStrategy, CompensationRuleRequest, CompensationRuleView, DurationBasis, HeadcountBasis, LessonOutcome, ThresholdStrategy } from '../../api/types'
+import { ErrorState, LoadingState } from '../../components/AsyncStates'
+import { Field, TextInput } from '../../components/FormControls'
+import { Header } from '../../components/Shell'
+import { formatCurrencyFen, formatMinutes, newIdempotencyKey } from '../../lib/format'
+import { useWorkspace } from '../../workspace/WorkspaceContext'
+
+type ExceptionalOutcome = Exclude<LessonOutcome, 'COMPLETED'>
+interface RateBandForm { id: string; minHeadcount: string; maxHeadcount: string; hourlyRateYuan: string }
+interface RuleForm {
+  effectiveFrom: string
+  monthlyBaseSalaryYuan: string
+  monthlyObligationHours: string
+  bottomSalaryStrategy: BottomSalaryStrategy
+  shortfallDeductionPerHourYuan: string
+  durationBasis: DurationBasis
+  thresholdStrategy: ThresholdStrategy
+  headcountBasis: HeadcountBasis
+  oneToOneHourlyRateYuan: string
+  rateBands: RateBandForm[]
+  outcomePolicies: Array<{ outcomeCode: ExceptionalOutcome; countsTowardObligation: boolean; eligibleForPerformance: boolean }>
+}
+
+const outcomes: ExceptionalOutcome[] = ['CANCELLED', 'LEAVE', 'ABSENT', 'TRIAL', 'MAKEUP']
+const outcomeLabels: Record<ExceptionalOutcome, string> = { CANCELLED: '取消', LEAVE: '学生请假', ABSENT: '学生缺席', TRIAL: '试听', MAKEUP: '补课' }
+
+export function CompensationRulesPage() {
+  const { workspaceId } = useWorkspace()
+  const queryClient = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [submitError, setSubmitError] = useState<string>()
+  const rulesQuery = useQuery({ queryKey: workspaceId ? queryKeys.compensationRules(workspaceId) : ['rules', 'empty'], queryFn: () => compensationRuleApi.list(workspaceId!), enabled: Boolean(workspaceId) })
+  const versions = rulesQuery.data?.versions ?? []
+  const latest = versions[0]
+  const current = useMemo(() => versions.find((rule) => rule.effectiveFrom <= today() && (!rule.effectiveUntil || rule.effectiveUntil >= today())) ?? latest, [latest, versions])
+  const [form, setForm] = useState<RuleForm>(() => emptyForm())
+
+  const mutation = useMutation({
+    mutationFn: (request: CompensationRuleRequest) => compensationRuleApi.create(workspaceId!, request),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.compensationRules(workspaceId!) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap(workspaceId!) }),
+      ])
+      setEditing(false); setErrors({}); setSubmitError(undefined)
+    },
+    onError: (error) => setSubmitError(getRequestError(error).message),
+  })
+
+  if (!workspaceId) return <ErrorState message="请先创建或连接教师工作区。" />
+  if (rulesQuery.isPending) return <LoadingState label="正在读取薪资规则版本…" />
+  if (rulesQuery.isError) { const error = getRequestError(rulesQuery.error); return <ErrorState message={error.message} traceId={error.traceId} onRetry={() => rulesQuery.refetch()} /> }
+  if (!current || !latest) return <ErrorState message="当前工作区没有薪资规则。" />
+
+  function startCreate() { setForm(formFromRule(latest)); setErrors({}); setSubmitError(undefined); setEditing(true) }
+  function submit(event: FormEvent) { event.preventDefault(); const result = validate(form); setErrors(result.errors); setSubmitError(undefined); if (result.request) mutation.mutate(result.request) }
+  function updateBand(id: string, field: keyof Omit<RateBandForm, 'id'>, value: string) { setForm((valueNow) => ({ ...valueNow, rateBands: valueNow.rateBands.map((band) => band.id === id ? { ...band, [field]: value } : band) })); setErrors((valueNow) => ({ ...valueNow, rateBands: '' })) }
+  function updatePolicy(code: ExceptionalOutcome, field: 'countsTowardObligation' | 'eligibleForPerformance', checked: boolean) { setForm((valueNow) => ({ ...valueNow, outcomePolicies: valueNow.outcomePolicies.map((policy) => policy.outcomeCode === code ? { ...policy, [field]: checked } : policy) })) }
+
+  return <>
+    <Header title="薪资规则" subtitle="每次调整生成新版本，历史课时不会被重算" backTo="/settings" />
+    {!editing ? <>
+      <section className="rule-current-card"><div><span>当前生效 · V{current.versionNumber}</span><b>{formatCurrencyFen(current.monthlyBaseSalaryFen)}</b><small>{formatDateRange(current)}</small></div><dl><div><dt>义务课时</dt><dd>{formatMinutes(current.monthlyObligationMinutes)}</dd></div><div><dt>一对一</dt><dd>{formatCurrencyFen(current.oneToOneHourlyRateFen)} / 小时</dd></div><div><dt>班课档位</dt><dd>{current.groupRateBands.length} 档</dd></div></dl></section>
+      {latest.id !== current.id && <section className="rule-next-strip"><span>下期规则 V{latest.versionNumber}</span><b>{latest.effectiveFrom} 生效</b></section>}
+      <button className="primary-button rule-create-button" type="button" onClick={startCreate}>＋ 配置下期规则</button>
+      <section className="rule-history"><div className="section-title"><h2>版本记录</h2><span className="muted">{versions.length} 个版本</span></div>{versions.map((rule) => <article key={rule.id}><div><b>V{rule.versionNumber}</b><span>{formatDateRange(rule)}</span></div><strong>{formatCurrencyFen(rule.monthlyBaseSalaryFen)}</strong><small>义务 {formatMinutes(rule.monthlyObligationMinutes)} · 一对一 {formatCurrencyFen(rule.oneToOneHourlyRateFen)}/小时</small></article>)}</section>
+    </> : <form className="rule-editor" onSubmit={submit} noValidate>
+      <section className="setup-section"><div className="entry-section-heading"><span>01 · 生效月份</span><b>新版本从自然月开始</b><small>上一版本会自动截止到生效日前一天。</small></div><Field label="生效日期" error={errors.effectiveFrom}><DateTimeControl type="date" value={form.effectiveFrom} onValueChange={(next) => setForm({ ...form, effectiveFrom: next })} /></Field></section>
+      <section className="setup-section"><div className="entry-section-heading"><span>02 · 固定薪资</span><b>底薪与义务课时</b></div><div className="form-row"><Field label="月度底薪（元）" error={errors.monthlyBaseSalaryYuan}><TextInput type="number" min="0" step="0.01" value={form.monthlyBaseSalaryYuan} onChange={(event) => setForm({ ...form, monthlyBaseSalaryYuan: event.target.value })} /></Field><Field label="义务课时（小时）" error={errors.monthlyObligationHours}><TextInput type="number" min="0" step="0.5" value={form.monthlyObligationHours} onChange={(event) => setForm({ ...form, monthlyObligationHours: event.target.value })} /></Field></div><Field label="义务课时未满时的底薪处理"><ValueSelect value={form.bottomSalaryStrategy} onValueChange={(next) => setForm({ ...form, bottomSalaryStrategy: next as BottomSalaryStrategy })}><option value="FULL">保留全额底薪，月底人工确认</option><option value="PROPORTIONAL">按已完成比例计算</option><option value="DEDUCT_BY_SHORTFALL_HOUR">按缺口小时扣减</option><option value="MANUAL">完全人工确认</option></ValueSelect></Field>{form.bottomSalaryStrategy === 'DEDUCT_BY_SHORTFALL_HOUR' && <Field label="每缺口小时扣减（元）" error={errors.shortfallDeductionPerHourYuan}><TextInput type="number" min="0.01" step="0.01" value={form.shortfallDeductionPerHourYuan} onChange={(event) => setForm({ ...form, shortfallDeductionPerHourYuan: event.target.value })} /></Field>}</section>
+      <section className="setup-section"><div className="entry-section-heading"><span>03 · 绩效课酬</span><b>一对一与班课费率</b></div><Field label="一对一课酬（元 / 小时）" error={errors.oneToOneHourlyRateYuan}><TextInput type="number" min="0" step="0.01" value={form.oneToOneHourlyRateYuan} onChange={(event) => setForm({ ...form, oneToOneHourlyRateYuan: event.target.value })} /></Field><fieldset className="rate-band-field"><legend>班课人数费率</legend><div className="rate-band-header"><span>人数从</span><span>人数到</span><span>元 / 小时</span><span /></div><div className="rate-band-list">{form.rateBands.map((band) => <div className="rate-band-row" key={band.id}><TextInput aria-label="最少人数" type="number" min="1" value={band.minHeadcount} onChange={(event) => updateBand(band.id, 'minHeadcount', event.target.value)} /><TextInput aria-label="最多人数" type="number" min="1" value={band.maxHeadcount} onChange={(event) => updateBand(band.id, 'maxHeadcount', event.target.value)} /><TextInput aria-label="班课小时费率" type="number" min="0" step="0.01" value={band.hourlyRateYuan} onChange={(event) => updateBand(band.id, 'hourlyRateYuan', event.target.value)} /><button className="remove-row-button" type="button" aria-label="删除该费率档位" disabled={form.rateBands.length === 1} onClick={() => setForm({ ...form, rateBands: form.rateBands.filter((item) => item.id !== band.id) })}>×</button></div>)}</div>{errors.rateBands && <span className="field-error">{errors.rateBands}</span>}<button className="add-row-button" type="button" onClick={() => setForm({ ...form, rateBands: [...form.rateBands, newBand()] })}>＋ 添加人数档位</button></fieldset></section>
+      <details className="advanced-rules"><summary><span><b>高级计课规则</b><small>时长、临界值、人数及异常课程口径</small></span><i>展开</i></summary><div className="advanced-rules-body"><Field label="计课时长口径"><ValueSelect value={form.durationBasis} onValueChange={(next) => setForm({ ...form, durationBasis: next as DurationBasis })}><option value="ACTUAL">按实际授课时长</option><option value="PLANNED">按计划排课时长</option></ValueSelect></Field><Field label="跨过义务课时临界值时"><ValueSelect value={form.thresholdStrategy} onValueChange={(next) => setForm({ ...form, thresholdStrategy: next as ThresholdStrategy })}><option value="SPLIT_BY_MINUTE">按分钟拆分义务与绩效</option><option value="WHOLE_LESSON_OBLIGATION">整节计入义务课时</option><option value="WHOLE_LESSON_PERFORMANCE">整节计入绩效课时</option><option value="MANUAL">进入人工确认</option></ValueSelect></Field><Field label="班课计费人数口径"><ValueSelect value={form.headcountBasis} onValueChange={(next) => setForm({ ...form, headcountBasis: next as HeadcountBasis })}><option value="ACTUAL_ATTENDANCE">按实际到课人数</option><option value="PLANNED">按计划排课人数</option><option value="TEACHER_CONFIRMED">按教师确认人数</option></ValueSelect></Field><div className="outcome-policy-field"><div><b>异常课程怎么计</b><small>均不勾选表示不计课时、不产生绩效。</small></div><div className="policy-table"><div className="policy-header"><span>结果</span><span>计入义务</span><span>可算绩效</span></div>{form.outcomePolicies.map((policy) => <div className="policy-row" key={policy.outcomeCode}><b>{outcomeLabels[policy.outcomeCode]}</b><label><input type="checkbox" checked={policy.countsTowardObligation} onChange={(event) => updatePolicy(policy.outcomeCode, 'countsTowardObligation', event.target.checked)} /><span>计入</span></label><label><input type="checkbox" checked={policy.eligibleForPerformance} onChange={(event) => updatePolicy(policy.outcomeCode, 'eligibleForPerformance', event.target.checked)} /><span>计入</span></label></div>)}</div></div></div></details>
+      {submitError && <p className="form-submit-error" role="alert">{submitError}</p>}<div className="rule-editor-actions"><button className="secondary-button" type="button" disabled={mutation.isPending} onClick={() => setEditing(false)}>取消</button><button className="primary-button" type="submit" disabled={mutation.isPending}>{mutation.isPending ? '正在保存…' : '保存新版本'}</button></div>
+    </form>}
+  </>
+}
+
+function emptyForm(): RuleForm { return { effectiveFrom: nextMonth(), monthlyBaseSalaryYuan: '', monthlyObligationHours: '', bottomSalaryStrategy: 'FULL', shortfallDeductionPerHourYuan: '', durationBasis: 'ACTUAL', thresholdStrategy: 'SPLIT_BY_MINUTE', headcountBasis: 'ACTUAL_ATTENDANCE', oneToOneHourlyRateYuan: '', rateBands: [newBand('2', '3', '')], outcomePolicies: outcomes.map((outcomeCode) => ({ outcomeCode, countsTowardObligation: false, eligibleForPerformance: false })) } }
+function formFromRule(rule: CompensationRuleView): RuleForm { return { effectiveFrom: nextRuleMonth(rule.effectiveFrom), monthlyBaseSalaryYuan: fenToYuan(rule.monthlyBaseSalaryFen), monthlyObligationHours: String(rule.monthlyObligationMinutes / 60), bottomSalaryStrategy: rule.bottomSalaryStrategy, shortfallDeductionPerHourYuan: fenToYuan(rule.shortfallDeductionPerHourFen), durationBasis: rule.durationBasis, thresholdStrategy: rule.thresholdStrategy, headcountBasis: rule.headcountBasis, oneToOneHourlyRateYuan: fenToYuan(rule.oneToOneHourlyRateFen), rateBands: rule.groupRateBands.map((band) => newBand(String(band.minHeadcount), String(band.maxHeadcount), fenToYuan(band.hourlyRateFen))), outcomePolicies: outcomes.map((code) => rule.outcomePolicies.find((item) => item.outcomeCode === code) ?? { outcomeCode: code, countsTowardObligation: false, eligibleForPerformance: false }) } }
+function validate(form: RuleForm): { errors: Record<string, string>; request?: CompensationRuleRequest } { const errors: Record<string, string> = {}; if (!/^\d{4}-\d{2}-01$/.test(form.effectiveFrom)) errors.effectiveFrom = '生效日期必须是自然月 1 日。'; const base = yuanToFen(form.monthlyBaseSalaryYuan); const obligation = Number(form.monthlyObligationHours) * 60; const one = yuanToFen(form.oneToOneHourlyRateYuan); if (base === undefined) errors.monthlyBaseSalaryYuan = '请输入不小于 0 的底薪。'; if (!Number.isInteger(obligation) || obligation < 0) errors.monthlyObligationHours = '请输入有效的义务课时。'; if (one === undefined) errors.oneToOneHourlyRateYuan = '请输入不小于 0 的费率。'; let deduction = 0; if (form.bottomSalaryStrategy === 'DEDUCT_BY_SHORTFALL_HOUR') { deduction = yuanToFen(form.shortfallDeductionPerHourYuan) ?? 0; if (deduction <= 0) errors.shortfallDeductionPerHourYuan = '请输入大于 0 的扣减金额。' } const bands = form.rateBands.map((band) => ({ minHeadcount: Number(band.minHeadcount), maxHeadcount: Number(band.maxHeadcount), hourlyRateFen: yuanToFen(band.hourlyRateYuan) })); const invalid = bands.some((band) => !Number.isInteger(band.minHeadcount) || band.minHeadcount <= 0 || !Number.isInteger(band.maxHeadcount) || band.maxHeadcount < band.minHeadcount || band.hourlyRateFen === undefined); const sorted = [...bands].sort((a, b) => a.minHeadcount - b.minHeadcount); if (invalid) errors.rateBands = '请填写有效的人数范围和费率。'; else if (sorted.some((band, index) => index > 0 && sorted[index - 1].maxHeadcount >= band.minHeadcount)) errors.rateBands = '人数档位不能重叠。'; if (Object.keys(errors).length || base === undefined || one === undefined) return { errors }; return { errors, request: { effectiveFrom: form.effectiveFrom, monthlyBaseSalaryFen: base, monthlyObligationMinutes: obligation, bottomSalaryStrategy: form.bottomSalaryStrategy, shortfallDeductionPerHourFen: deduction, durationBasis: form.durationBasis, thresholdStrategy: form.thresholdStrategy, headcountBasis: form.headcountBasis, oneToOneHourlyRateFen: one, groupRateBands: bands.map((band) => ({ ...band, hourlyRateFen: band.hourlyRateFen! })), outcomePolicies: form.outcomePolicies } } }
+function newBand(minHeadcount = '', maxHeadcount = '', hourlyRateYuan = ''): RateBandForm { return { id: newIdempotencyKey(), minHeadcount, maxHeadcount, hourlyRateYuan } }
+function yuanToFen(value: string) { if (!value.trim()) return undefined; const amount = Number(value); return Number.isFinite(amount) && amount >= 0 ? Math.round(amount * 100) : undefined }
+function fenToYuan(value: number) { return (value / 100).toFixed(2).replace(/\.00$/, '') }
+function today() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) }
+function nextMonth() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 2).padStart(2, '0')}-01` }
+function nextRuleMonth(date: string) { const [year, month] = date.split('-').map(Number); const next = new Date(year, month, 1); return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01` }
+function formatDateRange(rule: CompensationRuleView) { return rule.effectiveUntil ? `${rule.effectiveFrom} 至 ${rule.effectiveUntil}` : `${rule.effectiveFrom} 起` }

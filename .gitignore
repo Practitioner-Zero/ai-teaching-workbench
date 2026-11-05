@@ -1,0 +1,52 @@
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/.vite/
+
+# Agent runtime
+agent-runtime/node_modules/
+
+# Backend
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+
+# Local environment
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Local PostgreSQL data (never commit real business data or database internals)
+output/postgresql-workbench-data/
+
+# Local tooling, runtime state and generated verification artifacts
+/.cache/
+/.codegraph/
+/.playwright-cli/
+/.vite/
+/output/
+/页面截图/
+**/.runtime-*
+*.local.ps1
+*.local.properties
+
+# Private signing material and local database exports
+*.jks
+*.keystore
+*.pem
+*.key
+*.dump
+*.backup

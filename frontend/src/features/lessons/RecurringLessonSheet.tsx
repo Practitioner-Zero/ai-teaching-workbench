@@ -1,0 +1,100 @@
+import { ValueSelect, DateTimeControl } from "../../components/ThemedControls"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { lessonGroupApi, recurringScheduleApi } from '../../api/client'
+import { getRequestError } from '../../api/errors'
+import { queryKeys } from '../../api/queryKeys'
+import type { BootstrapView, LessonType, RecurringSchedulePreview, RecurringScheduleRequest, RecurringScheduleResponse } from '../../api/types'
+import { BottomSheet } from '../../components/BottomSheet'
+import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
+import { addDays, formatTime, newIdempotencyKey } from '../../lib/format'
+import { isCalendarDate } from '../../lib/navigationDate'
+
+const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
+
+interface RecurringForm {
+  lessonType: LessonType
+  subjectId: string
+  participantIds: string[]
+  effectiveFrom: string
+  effectiveUntil: string
+  plannedStartTime: string
+  plannedDurationMinutes: string
+  weekdays: number[]
+}
+
+export function RecurringLessonSheet({ open, workspaceId, date, bootstrap, onClose, onCreated }: { open: boolean; workspaceId: string; date: string; bootstrap: BootstrapView; onClose: () => void; onCreated: (result: RecurringScheduleResponse) => void }) {
+  const queryClient = useQueryClient()
+  const [form, setForm] = useState<RecurringForm>(() => defaultForm(date))
+  const [selectedLessonGroupId, setSelectedLessonGroupId] = useState('')
+  const [preview, setPreview] = useState<RecurringSchedulePreview>()
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [submitError, setSubmitError] = useState<ReturnType<typeof getRequestError>>()
+  const keyRef = useRef(newIdempotencyKey())
+  useEffect(() => {
+    if (!open) return
+    setForm(defaultForm(date)); setSelectedLessonGroupId(''); setPreview(undefined); setErrors({}); setSubmitError(undefined); keyRef.current = newIdempotencyKey()
+  }, [date, open])
+  const activeStudents = useMemo(() => bootstrap.students.filter((student) => student.status === 'ACTIVE'), [bootstrap.students])
+  const activeSubjects = useMemo(() => bootstrap.subjects.filter((subject) => subject.status === 'ACTIVE'), [bootstrap.subjects])
+  const lessonGroupsQuery = useQuery({ queryKey: queryKeys.lessonGroups(workspaceId), queryFn: () => lessonGroupApi.list(workspaceId), enabled: open })
+  const availableGroups = useMemo(() => (lessonGroupsQuery.data ?? []).filter((group) => group.status === 'ACTIVE' && group.students.filter((student) => student.status === 'ACTIVE').length >= 2), [lessonGroupsQuery.data])
+  const previewMutation = useMutation({ mutationFn: (request: RecurringScheduleRequest) => recurringScheduleApi.preview(workspaceId, request), onSuccess: setPreview, onError: (error) => setSubmitError(getRequestError(error)) })
+  const createMutation = useMutation({
+    mutationFn: (request: RecurringScheduleRequest) => recurringScheduleApi.create(workspaceId, request, keyRef.current),
+    onSuccess: async (result) => { await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] }); onCreated(result); onClose() },
+    onError: (error) => setSubmitError(getRequestError(error)),
+  })
+  function requestFromForm() {
+    const nextErrors: Record<string, string> = {}
+    if (!form.subjectId) nextErrors.subjectId = '请选择科目。'
+    if (form.lessonType === 'ONE_TO_ONE' && form.participantIds.length !== 1) nextErrors.participants = '一对一课程必须选择 1 名学生。'
+    if (form.lessonType === 'GROUP' && form.participantIds.length < 2) nextErrors.participants = '班课至少选择 2 名学生。'
+    if (!isCalendarDate(form.effectiveFrom) || !isCalendarDate(form.effectiveUntil) || form.effectiveUntil < form.effectiveFrom) nextErrors.range = '请选择有效的开始和结束日期。'
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.plannedStartTime)) nextErrors.time = '请选择开始时间。'
+    if (form.weekdays.length === 0) nextErrors.weekdays = '至少选择一个星期。'
+    const duration = Number(form.plannedDurationMinutes)
+    if (!Number.isInteger(duration) || duration <= 0 || duration > 720) nextErrors.duration = '请输入 1–720 分钟的整数时长。'
+    setErrors(nextErrors); setSubmitError(undefined)
+    if (Object.keys(nextErrors).length > 0) return undefined
+    return { subjectId: form.subjectId, lessonType: form.lessonType, participantIds: form.participantIds, effectiveFrom: form.effectiveFrom, effectiveUntil: form.effectiveUntil, plannedStartTime: form.plannedStartTime, plannedDurationMinutes: duration, weekdays: form.weekdays }
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const request = requestFromForm()
+    if (!request) return
+    if (!preview) { previewMutation.mutate(request); return }
+    if (preview.conflicts.length > 0 || preview.occurrenceCount === 0) return
+    createMutation.mutate(request)
+  }
+  function touch() { setPreview(undefined); setSubmitError(undefined); keyRef.current = newIdempotencyKey() }
+  function toggleParticipant(id: string) { setSelectedLessonGroupId(''); setForm((current) => ({ ...current, participantIds: current.lessonType === 'ONE_TO_ONE' ? [id] : current.participantIds.includes(id) ? current.participantIds.filter((item) => item !== id) : [...current.participantIds, id] })); touch() }
+  function applyLessonGroup(groupId: string) {
+    setSelectedLessonGroupId(groupId)
+    const group = availableGroups.find((item) => item.id === groupId)
+    if (!group) return
+    setForm((current) => ({ ...current, lessonType: 'GROUP', participantIds: group.students.filter((student) => student.status === 'ACTIVE').map((student) => student.id) }))
+    touch()
+  }
+  function toggleWeekday(day: number) { setForm((current) => ({ ...current, weekdays: current.weekdays.includes(day) ? current.weekdays.filter((item) => item !== day) : [...current.weekdays, day].sort() })); touch() }
+  const busy = previewMutation.isPending || createMutation.isPending
+  return <BottomSheet open={open} title="新增周期课" description="先预览将生成的日期和冲突，再一次性确认" onClose={busy ? () => undefined : onClose} footer={<button className="primary-button" type="submit" form="recurring-lesson-form" disabled={busy || Boolean(preview && (preview.conflicts.length > 0 || preview.occurrenceCount === 0))}>{previewMutation.isPending ? '正在预览…' : createMutation.isPending ? '正在生成…' : preview ? `确认生成 ${preview.occurrenceCount} 节课` : '预览排课'}</button>}>
+    <form className="form-grid" id="recurring-lesson-form" onSubmit={submit} noValidate>
+      <fieldset className="recurring-form-fields" disabled={busy} aria-label="周期排课设置">
+      <SegmentedControl label="授课形式" options={[{ value: 'ONE_TO_ONE', label: '一对一' }, { value: 'GROUP', label: '班课' }]} value={form.lessonType} onChange={(value) => { setSelectedLessonGroupId(''); setForm((current) => ({ ...current, lessonType: value as LessonType, participantIds: value === 'ONE_TO_ONE' ? current.participantIds.slice(0, 1) : current.participantIds })); touch() }} />
+      {form.lessonType === 'GROUP' && availableGroups.length > 0 && <Field label="常用班组" hint="带入后仍可手动增删学生"><ValueSelect value={selectedLessonGroupId} onValueChange={(next) => applyLessonGroup(next)}><option value="">选择一个班组快速带入</option>{availableGroups.map((group) => <option value={group.id} key={group.id}>{group.name} · {group.students.filter((student) => student.status === 'ACTIVE').length} 人</option>)}</ValueSelect></Field>}
+      <Field label="科目" error={errors.subjectId}><ValueSelect value={form.subjectId} onValueChange={(next) => { setForm((current) => ({ ...current, subjectId: next })); touch() }}><option value="">请选择科目</option>{activeSubjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</ValueSelect></Field>
+      <fieldset className="choice-field"><legend>学生</legend><div className="student-choice-list">{activeStudents.map((student) => { const selected = form.participantIds.includes(student.id); return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} key={student.id} onClick={() => toggleParticipant(student.id)}><span className="choice-check">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b></span></button> })}</div>{errors.participants && <span className="field-error">{errors.participants}</span>}</fieldset>
+      <fieldset className="weekday-field"><legend>每周重复</legend><div className="weekday-buttons">{weekdayLabels.map((label, index) => <button className={form.weekdays.includes(index + 1) ? 'active' : ''} type="button" aria-pressed={form.weekdays.includes(index + 1)} key={label} onClick={() => toggleWeekday(index + 1)}>周{label}</button>)}</div>{errors.weekdays && <span className="field-error">{errors.weekdays}</span>}</fieldset>
+      <div className="form-row"><Field label="开始日期" error={errors.range}><DateTimeControl type="date" value={form.effectiveFrom} onValueChange={(next) => { setForm((current) => ({ ...current, effectiveFrom: next })); touch() }} /></Field><Field label="结束日期"><DateTimeControl type="date" value={form.effectiveUntil} onValueChange={(next) => { setForm((current) => ({ ...current, effectiveUntil: next })); touch() }} /></Field></div>
+      <div className="form-row"><Field label="开始时间" error={errors.time}><DateTimeControl type="time" value={form.plannedStartTime} onValueChange={(next) => { setForm((current) => ({ ...current, plannedStartTime: next })); touch() }} /></Field><Field label="时长（分钟）" error={errors.duration}><TextInput type="number" value={form.plannedDurationMinutes} onChange={(event) => { setForm((current) => ({ ...current, plannedDurationMinutes: event.target.value })); touch() }} /></Field></div>
+      </fieldset>
+      {preview && <section className={preview.conflicts.length ? 'recurring-preview has-conflicts' : 'recurring-preview'}><div><span>预览结果</span><b>{preview.occurrenceCount} 节课</b></div>{preview.conflicts.length ? <p>发现 {preview.conflicts.length} 处时间冲突，请调整日期或时间。</p> : <p>{formatPreviewRange(preview, bootstrap.workspace.timezone)}</p>}<div className="preview-dates">{preview.occurrences.slice(0, 6).map((item) => <span key={item.plannedStartAt}>{new Date(item.plannedStartAt).toLocaleDateString('zh-CN', { timeZone: bootstrap.workspace.timezone, month: 'numeric', day: 'numeric' })} {formatTime(item.plannedStartAt, bootstrap.workspace.timezone)}</span>)}{preview.occurrenceCount > 6 && <span>另有 {preview.occurrenceCount - 6} 节</span>}</div></section>}
+      {submitError && <div className="inline-error" role="alert"><b>{submitError.message}</b>{submitError.traceId && <span>追踪编号：{submitError.traceId}</span>}</div>}
+    </form>
+  </BottomSheet>
+}
+
+function defaultForm(date: string): RecurringForm { return { lessonType: 'ONE_TO_ONE', subjectId: '', participantIds: [], effectiveFrom: date, effectiveUntil: addDays(date, 28), plannedStartTime: '18:00', plannedDurationMinutes: '60', weekdays: [] } }
+function formatPreviewRange(preview: RecurringSchedulePreview, timeZone: string) { const first = preview.occurrences[0]; const last = preview.occurrences.at(-1); if (!first || !last) return ''; return `${new Date(first.plannedStartAt).toLocaleDateString('zh-CN', { timeZone, month: 'long', day: 'numeric' })} 至 ${new Date(last.plannedStartAt).toLocaleDateString('zh-CN', { timeZone, month: 'long', day: 'numeric' })}` }
