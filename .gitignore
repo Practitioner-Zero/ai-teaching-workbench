@@ -9,6 +9,7 @@ agent-runtime/node_modules/
 
 # Backend
 backend/target/
+backend/target-validation/
 backend/.mvn/wrapper/maven-wrapper.jar
 
 # Local environment

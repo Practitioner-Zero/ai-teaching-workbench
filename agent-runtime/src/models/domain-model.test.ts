@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ChatOpenAI } from '@langchain/openai';
 import { createDomainGuard, DOMAIN_MODEL_KWARGS } from './domain-model.js';
+import { createModelRuntime, modelUsage } from './model-runtime.js';
 
 function providerFixture(result: unknown) {
   const requests: Record<string, any>[] = [];
@@ -33,7 +34,13 @@ test('domain guards request forced function calls without unsupported response_f
     ['scheduleIntent', 'teaching_schedule_completeness', { isScheduleRequest: true, items: [{ label: '周三语文', missing: ['students', 'time', 'duration'] }] }],
   ] as const) {
     const { guard, requests } = providerFixture(result);
-    assert.deepEqual(await guard[key].invoke('contract check'), result);
+    let budget = { attempts: 0, tokens: 0 };
+    const runtime = createModelRuntime({ traceId: 't', workspaceId: 'w', requestId: 'r', model: 'fixture',
+      signal: new AbortController().signal, log: () => {}, persistence: { checkpoint: budget, save: async value => { budget = value; } } });
+    const parsed = await runtime.invoke<unknown>('route', () => guard[key].invoke('contract check'));
+    assert.deepEqual(parsed, result);
+    assert.deepEqual(modelUsage(parsed), { usageKnown: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 });
+    assert.deepEqual(budget, { attempts: 1, tokens: 2 });
     assert.equal(requests.length, 1);
     assert.equal(requests[0].response_format, undefined);
     assert.deepEqual(requests[0].thinking, { type: 'disabled' });

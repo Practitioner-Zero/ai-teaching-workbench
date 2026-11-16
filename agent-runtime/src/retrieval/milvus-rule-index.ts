@@ -85,12 +85,12 @@ export function createMilvusRuleIndex(configuration: MilvusRuleConfig, model: st
       } catch (error) { if (!await has()) throw error; } // Another instance may have created it.
     }
     const description = z.object({ autoId: z.literal(false), enableDynamicField: z.literal(true), fields: z.array(z.object({
-      name: z.string(), primaryKey: z.boolean().optional(), dataType: z.string(),
+      name: z.string(), primaryKey: z.boolean().optional(), type: z.string(),
       params: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
     })) }).parse(await request('collections/describe', {}, signal));
     const primary = description.fields.find(field => field.name === 'id');
     const vector = description.fields.find(field => field.name === 'vector');
-    if (primary?.primaryKey !== true || primary.dataType !== 'VarChar' || vector?.dataType !== 'FloatVector'
+    if (primary?.primaryKey !== true || primary.type !== 'VarChar' || vector?.type !== 'FloatVector'
       || vector.params?.filter(param => param.key === 'dim').length !== 1
       || Number(vector.params.find(param => param.key === 'dim')?.value) !== dimensions) throw new KnowledgeRetrievalError();
   }

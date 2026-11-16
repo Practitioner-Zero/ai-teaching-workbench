@@ -34,6 +34,12 @@ async (page) => {
   await form.getByRole('combobox', { name: '调整原因' }).click()
   await page.getByRole('option', { name: '其他答案', exact: true }).click()
   await form.getByRole('textbox', { name: '调整原因：其他答案' }).fill('机构临时调整')
+  const draftKey = await page.evaluate((questionId) => {
+    const conversationId = sessionStorage.getItem('teaching-workbench-agent-conversation:fixture')
+    return 'teaching-workbench-agent-clarification:fixture:' + conversationId + ':' + questionId
+  }, question.questionId)
+  const readDraft = () => page.evaluate((key) => sessionStorage.getItem(key), draftKey)
+  assert(JSON.parse(await readDraft()).values.hours === '1.5', 'typed answer is stored as a draft before submit')
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 })
     for (const theme of ['A', 'B', 'C']) {
@@ -50,11 +56,13 @@ async (page) => {
   assert(await form.getByRole('checkbox', { name: '周三', exact: true }).isChecked(), 'multiple choices survive rejected submission')
   assert(await form.getByRole('textbox', { name: '调整原因：其他答案' }).inputValue() === '机构临时调整', 'custom answer survives rejected submission')
   assert(!(await page.locator('body').innerText()).includes('SQL'), 'server technical field errors never reach the user')
+  assert(JSON.parse(await readDraft()).values.reason === 'other:机构临时调整', 'rejected draft is kept for editing')
   await form.getByRole('button', { name: '补充并继续' }).click()
   await page.getByText('已保留你的完整安排，等待确认。', { exact: true }).waitFor()
   assert(calls.length === 3, 'retry submits exactly one new request')
   assert(calls[2].clarification.values.hours === '1.5' && calls[2].clarification.values.days === '["1","3"]' && calls[2].clarification.values.reason === 'other:机构临时调整', 'stable typed answer contract is preserved')
   assert(await form.getByRole('button', { name: '补充并继续' }).isDisabled(), 'successful clarification cannot be repeated')
+  assert((await readDraft()) === null, 'accepted answer clears its stored draft')
   assert(page.dailyFlowFixture.errors.length === 0, 'no browser runtime errors')
   assert(page.dailyFlowFixture.unknownRequests.length === 0, 'no unexpected business calls')
   return { checks, requests: calls.length }

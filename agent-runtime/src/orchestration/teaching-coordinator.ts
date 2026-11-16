@@ -1,6 +1,31 @@
 import { z } from 'zod';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { canResumeGraph, graphCheckpointSchema, isControlFailure, type GraphPersistence } from './teaching-graph.js';
+import { extractToolResults } from './tool-results.js';
+import { mapStoredMessagesToChatMessages } from '@langchain/core/messages';
+
+export const taskResultSchema = z.object({
+  id: z.string(), label: z.string().max(2000),
+  status: z.enum(['NEEDS_INPUT', 'AWAITING_CONFIRMATION', 'RESULT_RETURNED', 'NEEDS_REVIEW']),
+  candidateIds: z.array(z.string().uuid()).max(40),
+}).strict();
+export type TaskResult = z.infer<typeof taskResultSchema>;
+export function graphMessages(graph: z.infer<typeof graphCheckpointSchema>) {
+  return mapStoredMessagesToChatMessages(graph.messages.map(message => ({ ...message, data: {
+    ...message.data, role: message.data.role, name: message.data.name, tool_call_id: message.data.tool_call_id,
+  } })));
+}
+export function coordinatorResults(checkpoint: CoordinatorCheckpoint, answeredQuestionIds: string[] = [], targetTaskIds: string[] = []): TaskResult[] {
+  return checkpoint.tasks.map(task => {
+    const messages = task.graph ? graphMessages(task.graph) : [];
+    const result = extractToolResults(messages, answeredQuestionIds);
+    const failed = messages.some(message => message.getType() === 'tool' && 'status' in message && message.status === 'error');
+    const evidence = messages.some(message => message.getType() === 'tool' && 'status' in message && message.status === 'success' && message.name !== 'request_clarification');
+    return { id: task.id, label: task.input, candidateIds: result.candidates.map(candidate => candidate.id),
+      status: result.clarification || targetTaskIds.includes(task.id) ? 'NEEDS_INPUT' : failed || task.status !== 'done' ? 'NEEDS_REVIEW'
+        : result.candidates.length ? 'AWAITING_CONFIRMATION' : evidence || task.role === 'help' ? 'RESULT_RETURNED' : 'NEEDS_REVIEW' };
+  });
+}
 
 export const workerRoleSchema = z.enum(['schedule', 'records', 'catalog', 'knowledge', 'summary', 'preferences', 'help']);
 export type WorkerRole = z.infer<typeof workerRoleSchema>;

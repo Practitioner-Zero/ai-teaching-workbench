@@ -353,6 +353,12 @@ export interface AgentChatResponse {
   mode: 'QUERY_OR_CANDIDATE'
   candidate?: AgentCandidate
   candidates?: AgentCandidate[]
+  steps?: Array<{
+    id: string
+    label: string
+    status: 'NEEDS_INPUT' | 'AWAITING_CONFIRMATION' | 'RESULT_RETURNED' | 'NEEDS_REVIEW'
+    candidateIds: string[]
+  }>
   clarification?: AgentClarification
   knowledgeSources?: Array<{ ruleId: string; title: string; content: string; updatedAt: string; retrievedAt: string }>
   notices?: Array<'MEMORY_READ_UNAVAILABLE' | 'MEMORY_SAVE_UNAVAILABLE'>

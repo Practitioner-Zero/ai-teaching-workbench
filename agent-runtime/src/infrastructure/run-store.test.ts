@@ -4,6 +4,8 @@ import { AIMessage, mapChatMessagesToStoredMessages } from '@langchain/core/mess
 import { AgentService, type AgentChatRequest, type AgentChatResponse, type AgentInvocationRequest } from '../agent/agent.service.js';
 import { type AgentRunStore, type DurableResult, type RunClaim, createHttpRunStore, parseDurableResult } from './run-store.js';
 import { candidateKey } from '../orchestration/tool-results.js';
+import { compactConversationMemory } from '../context/memory-compaction.js';
+import { createModelRuntime } from '../models/model-runtime.js';
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
 const conversationId = '22222222-2222-4222-8222-222222222222';
@@ -134,16 +136,19 @@ test('recovery freezes the original context and compacts memory without reloadin
   assert.equal(calls, 0);
   rows.get(workspaceId + ':' + request.requestId)!.leaseUntil = new Date(0).toISOString();
   const restarted = new AgentService({ runStore: store, memoryStore: { ...memoryStore,
-    load: async () => { throw new Error('Recovery must not load a different context'); } }, invokeAgent });
+    load: async () => { throw new Error('Recovery must not load a different context'); } }, invokeAgent,
+    compactMemory: (memory, turns) => compactConversationMemory(memory, turns, async source => {
+      assert.equal(source.previousSummary, 'Earlier summary');
+      assert.deepEqual(source.turns.map(turn => turn.content), ['Turn 0', 'Turn 1', 'Turn 2', 'Turn 3']);
+      return { summary: { topics: ['Earlier discussion'], unresolved: ['Time still needs confirmation'] } };
+    }) });
   assert.equal((await restarted.handleResume(identityOf(request), headers)).status, 200);
   assert.equal(loads, 1); assert.equal(calls, 1); assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].preferences, originalMemory.preferences);
   assert.equal(writes[0].recentTurns.length, 6);
   assert.equal(writes[0].recentTurns[0].content, 'Turn 4');
   assert.equal(writes[0].recentTurns.at(-1)?.content, 'This month is ready');
-  assert.match(writes[0].summary, /Earlier summary/);
-  assert.match(writes[0].summary, /Turn 0/);
-  assert.match(writes[0].summary, /Turn 3/);
+  assert.deepEqual(JSON.parse(writes[0].summary).summary, { topics: ['Earlier discussion'], unresolved: ['Time still needs confirmation'] });
   assert.ok(writes[0].summary.length <= 2000);
 });
 
@@ -170,6 +175,106 @@ test('resume retains the complete original demand and all clarification answers'
   rows.get(workspaceId + ':' + request.requestId)!.leaseUntil = new Date(0).toISOString();
   const result = await new AgentService({ runStore: store, invokeAgent }).handleResume(identityOf(request), headers);
   assert.equal(result.status, 200); assert.equal(calls, 1);
+});
+
+test('summary failure preserves business results, reports memory unavailability and never saves incomplete memory', async () => {
+  const { store } = fixture(); let calls = 0; let writes = 0;
+  const service = new AgentService({ runStore: store,
+    memoryStore: { load: async () => ({ summary: '', recentTurns: [], preferences: [] }), save: async () => { writes++; } },
+    invokeAgent: async () => { calls++; return { answer: 'All requested operations prepared' }; },
+    compactMemory: async () => { throw new Error('PRIVATE_PROVIDER_ERROR'); } });
+  const request = input();
+  const result = await service.handleChat(request, headers);
+  assert.equal(result.status, 200);
+  assert.equal((result.body as AgentChatResponse).answer, 'All requested operations prepared');
+  assert.deepEqual((result.body as AgentChatResponse).notices, ['MEMORY_SAVE_UNAVAILABLE']);
+  assert.doesNotMatch(JSON.stringify(result.body), /PRIVATE_/);
+  assert.deepEqual((await service.handleChat(request, headers)).body, result.body);
+  assert.equal(calls, 1); assert.equal(writes, 0);
+});
+
+test('interruption after freezing business results resumes without rerunning business steps or resetting summary budget', async () => {
+  const { store, rows } = fixture(); const request = input();
+  let calls = 0; let summaries = 0; let writes = 0;
+  const options = { runStore: store,
+    memoryStore: { load: async () => ({ summary: '', recentTurns: [], preferences: [] }), save: async () => { writes++; } },
+    invokeAgent: async () => { calls++; return { answer: 'Prepared once' }; },
+    compactMemory: async (memory: Parameters<typeof compactConversationMemory>[0], turns: Parameters<typeof compactConversationMemory>[1],
+      _input: AgentChatRequest, _trace: string, control: import('../agent/stream-contract.js').InvocationControl) => {
+      const runtime = createModelRuntime({ traceId: 't', workspaceId, requestId: request.requestId, model: 'fixture',
+        signal: control.signal!, log: () => {}, persistence: control.budgetPersistence });
+      return runtime.invoke('summary', async () => {
+        summaries++;
+        if (summaries === 1) throw Object.assign(new Error('Simulated checkpoint interruption'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
+        assert.equal(control.budgetPersistence?.checkpoint?.attempts, 1);
+        return compactConversationMemory(memory, turns);
+      });
+    } };
+  assert.equal((await new AgentService(options).handleChat(request, headers)).status, 502);
+  const row = rows.get(workspaceId + ':' + request.requestId)!;
+  const saved = JSON.parse(row.checkpointJson!);
+  assert.ok(saved.final); assert.equal(saved.budget.attempts, 1); assert.equal(writes, 0);
+  row.leaseUntil = new Date(0).toISOString();
+  const result = await new AgentService(options).handleResume(identityOf(request), headers);
+  assert.equal(result.status, 200); assert.equal(calls, 1); assert.equal(summaries, 2); assert.equal(writes, 1);
+  assert.equal(JSON.parse(row.checkpointJson!).budget.attempts, 2);
+});
+
+test('summary cancellation retains a recoverable business result and durable budget', async () => {
+  const { store, rows } = fixture(); const request = input(); const entered = deferred(); const release = deferred();
+  let calls = 0; let summaries = 0;
+  const options = { runStore: store, invokeAgent: async () => { calls++; return { answer: 'Prepared' }; },
+    compactMemory: async (memory: Parameters<typeof compactConversationMemory>[0], turns: Parameters<typeof compactConversationMemory>[1],
+      _input: AgentChatRequest, _trace: string, control: import('../agent/stream-contract.js').InvocationControl) => {
+      const runtime = createModelRuntime({ traceId: 't', workspaceId, requestId: request.requestId, model: 'fixture',
+        signal: control.signal!, log: () => {}, persistence: control.budgetPersistence });
+      return runtime.invoke('summary', async () => {
+        if (++summaries === 1) { entered.resolve(); await release.promise; control.signal!.throwIfAborted(); }
+        return compactConversationMemory(memory, turns);
+      });
+    } };
+  const first = new AgentService(options); const pending = first.handleChat(request, headers);
+  await entered.promise;
+  try { assert.equal(await runState(first, identityOf(request), true), 'STOPPING'); }
+  finally { release.resolve(); }
+  assert.equal((await pending).status, 502);
+  const row = rows.get(workspaceId + ':' + request.requestId)!;
+  assert.equal(row.state, 'RUNNING'); assert.equal(JSON.parse(row.checkpointJson!).budget.attempts, 1);
+  row.leaseUntil = new Date(0).toISOString();
+  const result = await new AgentService(options).handleResume(identityOf(request), headers);
+  assert.equal(result.status, 200); assert.equal(calls, 1); assert.equal(summaries, 2);
+  assert.equal(JSON.parse(row.checkpointJson!).budget.attempts, 2);
+});
+
+test('frozen compacted memory is reused after lost completion without another summary', async () => {
+  const { store, rows } = fixture(); const request = input(); let summaries = 0; let calls = 0;
+  const complete = store.complete; let fail = true;
+  store.complete = async (...args) => { if (fail) { fail = false; throw new Error('Lost completion'); } return complete(...args); };
+  const options = { runStore: store, invokeAgent: async () => { calls++; return { answer: 'Prepared' }; },
+    compactMemory: async (memory: Parameters<typeof compactConversationMemory>[0], turns: Parameters<typeof compactConversationMemory>[1]) => {
+      summaries++; return compactConversationMemory(memory, turns);
+    } };
+  assert.equal((await new AgentService(options).handleChat(request, headers)).status, 502);
+  rows.get(workspaceId + ':' + request.requestId)!.leaseUntil = new Date(0).toISOString();
+  assert.equal((await new AgentService(options).handleResume(identityOf(request), headers)).status, 200);
+  assert.equal(summaries, 1); assert.equal(calls, 1);
+});
+
+test('memory authorization and service identity failures cannot be disguised as optional memory notices', async () => {
+  for (const stage of ['load', 'summary', 'save'] as const) {
+    for (const [status, code, expected] of [[401, 'UNAUTHENTICATED', 401], [403, 'WORKSPACE_FORBIDDEN', 403],
+      [503, 'AGENT_SERVICE_UNAVAILABLE', 503], [403, 'AGENT_SERVICE_FORBIDDEN', 503]] as const) {
+      const { store } = fixture();
+      const fail = () => { throw Object.assign(new Error('PRIVATE_IDENTITY'), { status, code }); };
+      const result = await new AgentService({ runStore: store, invokeAgent: async () => ({ answer: 'Prepared' }),
+        memoryStore: { load: async () => stage === 'load' ? fail() : ({ summary: '', recentTurns: [], preferences: [] }),
+          save: async () => { if (stage === 'save') fail(); } },
+        compactMemory: async (memory, turns) => stage === 'summary' ? fail() : compactConversationMemory(memory, turns),
+      }).handleChat(input(), headers);
+      assert.equal(result.status, expected, stage + ':' + code);
+      assert.doesNotMatch(JSON.stringify(result.body), /PRIVATE_IDENTITY|MEMORY_SAVE_UNAVAILABLE/);
+    }
+  }
 });
 
 test('resume authorization and CSRF precede storage and preserve internal versus user errors', async () => {

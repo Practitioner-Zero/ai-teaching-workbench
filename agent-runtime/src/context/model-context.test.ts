@@ -1,7 +1,55 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
+import { AIMessage, AIMessageChunk, HumanMessage, ToolMessage, mapStoredMessagesToChatMessages, type StoredMessage } from '@langchain/core/messages';
 import { estimateContextBytes, prepareModelContext } from './model-context.js';
+
+test('completed streamed tool calls survive framework trimming without changing raw history', async () => {
+  const request = new AIMessageChunk({ content: '', tool_call_chunks: [
+    { name: 'catalog', id: 'a', args: '{}', index: 0, type: 'tool_call_chunk' },
+    { name: 'rules', id: 'b', args: '{"subject":"math"}', index: 1, type: 'tool_call_chunk' },
+  ] });
+  const history = [new HumanMessage('Arrange both'), request,
+    new ToolMessage({ content: 'catalog', tool_call_id: 'a' }),
+    new ToolMessage({ content: 'rules', tool_call_id: 'b' })];
+  const before = JSON.stringify(history);
+  const selected = await prepareModelContext('policy', history);
+  assert.deepEqual(selected.slice(1), history);
+  assert.equal(selected[2], request);
+  assert.deepEqual(request.tool_calls?.map(call => call.id), ['a', 'b']);
+  assert.equal(JSON.stringify(history), before);
+});
+
+test('restored checkpoints keep redundant stored message types out of the safety comparison', async () => {
+  const stored = [
+    { type: 'human', data: { content: 'Arrange a lesson' } },
+    { type: 'ai', data: { type: 'ai', content: '', tool_calls: [
+      { id: 'call_1', name: 'get_workspace_catalog', args: {}, type: 'tool_call' },
+    ], invalid_tool_calls: [] } },
+    { type: 'tool', data: { content: 'catalog', tool_call_id: 'call_1', name: 'get_workspace_catalog' } },
+  ] as unknown as StoredMessage[];
+  const history = mapStoredMessagesToChatMessages(stored);
+  const selected = await prepareModelContext('policy', history);
+  assert.deepEqual(selected.slice(1), history);
+});
+
+test('checkpoint-restored messages keep valid chunks and reject inconsistent or malformed chunks', async () => {
+  const complete = new AIMessageChunk({ content: '', tool_call_chunks: [
+    { name: 'catalog', id: 'a', args: '{}', index: 0, type: 'tool_call_chunk' },
+  ] });
+  const restore = (args: string) => new AIMessage({ content: '', tool_calls: complete.tool_calls,
+    ...{ tool_call_chunks: [{ name: 'catalog', id: 'a', args, index: 0, type: 'tool_call_chunk' }] },
+  });
+  const reply = new ToolMessage({ content: 'catalog', tool_call_id: 'a' });
+  const restored = restore('{}');
+  const history = [new HumanMessage('Arrange'), restored, reply];
+  const before = JSON.stringify(history);
+  assert.equal((await prepareModelContext('policy', history))[2], restored);
+  assert.equal(JSON.stringify(history), before);
+  for (const args of ['{"different":true}', 'not-json']) {
+    await assert.rejects(prepareModelContext('policy', [new HumanMessage('Arrange'), restore(args), reply]),
+      { code: 'AGENT_CONTEXT_INVALID' });
+  }
+});
 
 test('framework trimming keeps system, current request and complete parallel tool replies', async () => {
   const current = [new HumanMessage('Arrange both'), new AIMessage({ content: '', tool_calls: [

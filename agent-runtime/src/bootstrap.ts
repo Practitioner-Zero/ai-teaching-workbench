@@ -24,6 +24,10 @@ export async function bootstrapNestAgent(options: {
       || origin === "ionic://localhost",
     credentials: true,
   });
-  await nestApp.listen(options.port, options.host);
+  try { await nestApp.listen(options.port, options.host); }
+  catch (error) {
+    await nestApp.close();
+    throw error;
+  }
   return nestApp;
 }

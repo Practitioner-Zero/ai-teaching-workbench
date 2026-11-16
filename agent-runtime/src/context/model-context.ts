@@ -1,4 +1,4 @@
-import { AIMessage, HumanMessage, SystemMessage, ToolMessage, trimMessages, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, trimMessages, type BaseMessage } from '@langchain/core/messages';
 import { isDeepStrictEqual } from 'node:util';
 
 // Application limit on serialized message bytes, not a model window or token count.
@@ -50,7 +50,27 @@ export async function prepareModelContext(prompt: string, history: BaseMessage[]
   });
   // trimMessages reconstructs messages; compare their wire data, not object identity.
   const original = [system, ...history.slice(history.length - (selected.length - 1))];
-  const wireData = (messages: BaseMessage[]) => JSON.parse(JSON.stringify(messages.map(message => message.toDict())));
+  const wireData = (messages: BaseMessage[]) => JSON.parse(JSON.stringify(messages.map(message => {
+    let stored = message.toDict();
+    const normalized = { ...stored.data } as typeof stored.data & { type?: unknown };
+    if ('type' in normalized) {
+      // Framework trimming may reinsert the envelope type into message data.
+      if (normalized.type !== stored.type) contextFailure('AGENT_CONTEXT_INVALID');
+      delete normalized.type;
+      stored = { ...stored, data: normalized };
+    }
+    // Trimming/checkpoint restoration can drop transport chunks or their indexes.
+    // Ignore that redundant field only when it exactly reproduces complete calls.
+    if (AIMessage.isInstance(message) && 'tool_call_chunks' in stored.data &&
+        Array.isArray(stored.data.tool_call_chunks)) {
+      const reconstructed = new AIMessageChunk({ content: '', tool_call_chunks: stored.data.tool_call_chunks });
+      if (reconstructed.invalid_tool_calls?.length ||
+          !isDeepStrictEqual(reconstructed.tool_calls, message.tool_calls)) contextFailure('AGENT_CONTEXT_INVALID');
+      const { tool_call_chunks: _chunks, ...data } = stored.data;
+      return { ...stored, data };
+    }
+    return stored;
+  })));
   if (selected.length < required.length + 1 || !isDeepStrictEqual(wireData(selected), wireData(original)))
     contextFailure('AGENT_CONTEXT_INVALID');
   validateToolPairs(original);

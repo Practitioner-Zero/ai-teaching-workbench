@@ -2,7 +2,10 @@ package com.example.teachingworkbench.auth.config;
 
 import com.example.teachingworkbench.auth.application.AuthService;
 import com.example.teachingworkbench.auth.persistence.AppUserEntity;
+import com.example.teachingworkbench.agent.application.AgentServiceIdentity;
+import com.example.teachingworkbench.agent.application.AgentWorkerRequestExecutor;
 import com.example.teachingworkbench.workspace.persistence.TeacherWorkspaceRepository;
+import com.example.teachingworkbench.shared.api.ApiException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -11,9 +14,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.ContentCachingResponseWrapper;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.Collections;
 
 @Component
 public class AuthenticationFilter extends OncePerRequestFilter {
@@ -21,10 +26,13 @@ public class AuthenticationFilter extends OncePerRequestFilter {
     private final AuthService auth;
     private final TeacherWorkspaceRepository workspaces;
     private final boolean enabled;
+    private final AgentServiceIdentity agentIdentity;
+    private final AgentWorkerRequestExecutor workerRequests;
 
     public AuthenticationFilter(AuthService auth, TeacherWorkspaceRepository workspaces,
+                                AgentServiceIdentity agentIdentity, AgentWorkerRequestExecutor workerRequests,
                                 @Value("${app.auth.enabled:true}") boolean enabled) {
-        this.auth = auth; this.workspaces = workspaces; this.enabled = enabled;
+        this.auth = auth; this.workspaces = workspaces; this.agentIdentity = agentIdentity; this.workerRequests = workerRequests; this.enabled = enabled;
     }
 
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -34,6 +42,46 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         if (path.equals("/api/auth/login") || path.equals("/api/auth/register")) {
             // 登录和注册本身不依赖已有会话，也不应要求浏览器/Android WebView 注入自定义请求头。
             chain.doFilter(request, response); return;
+        }
+        if (path.matches("/api/agent/worker-dispatches/[0-9a-fA-F-]{36}/(claim|renew|finish)")
+                && ("POST".equalsIgnoreCase(request.getMethod()) || "PUT".equalsIgnoreCase(request.getMethod()))) {
+            if (cookie(request, AuthService.SESSION_COOKIE) != null) { forbidden(response); return; }
+            chain.doFilter(request, response); return;
+        }
+        String dispatchHeader = request.getHeader("X-Agent-Dispatch-Id");
+        String grantHeader = request.getHeader("X-Agent-Dispatch-Grant");
+        if (dispatchHeader != null || grantHeader != null) {
+            if (dispatchHeader == null || grantHeader == null || cookie(request, AuthService.SESSION_COOKIE) != null
+                    || Collections.list(request.getHeaders("X-Agent-Dispatch-Id")).size() != 1
+                    || Collections.list(request.getHeaders("X-Agent-Dispatch-Grant")).size() != 1) { forbidden(response); return; }
+            UUID dispatchId;
+            UUID workspaceId;
+            try {
+                dispatchId = UUID.fromString(dispatchHeader);
+                String[] parts = path.split("/");
+                if (parts.length < 4 || !"workspaces".equals(parts[2])) { forbidden(response); return; }
+                workspaceId = UUID.fromString(parts[3]);
+                agentIdentity.require(request);
+            } catch (IllegalArgumentException invalid) { forbidden(response); return; }
+            catch (ApiException denied) { json(response, denied.status().value(), denied.code(), denied.getMessage()); return; }
+            // Send the response only after the dispatch fence and business writes commit.
+            var buffered = new ContentCachingResponseWrapper(response);
+            try {
+                workerRequests.execute(dispatchId, grantHeader, workspaceId, request.getMethod(), path, user -> {
+                    request.setAttribute(USER_ATTRIBUTE, user);
+                    chain.doFilter(request, buffered);
+                    return buffered.getStatus();
+                });
+            } catch (ApiException denied) {
+                buffered.resetBuffer();
+                json(buffered, denied.status().value(), denied.code(), denied.getMessage());
+            } catch (IOException | ServletException failure) {
+                throw failure;
+            } catch (Exception failure) {
+                throw new ServletException("Worker request transaction failed", failure);
+            }
+            buffered.copyBodyToResponse();
+            return;
         }
         if (path.equals("/api/auth/logout")) {
             if (unsafe(request) && !"XMLHttpRequest".equals(request.getHeader("X-Requested-With"))) { forbidden(response); return; }

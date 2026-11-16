@@ -61,9 +61,9 @@ const userMessages: Record<string, string> = {
   AGENT_CLARIFICATION_INVALID: '还有几处需要补充，已填写的内容都在，改好就能继续。',
   AGENT_CANDIDATE_NOT_FOUND: '这项待确认操作已找不到，请重新准备。',
   AGENT_CANDIDATE_NOT_EXECUTABLE: '这项操作已过期或状态已变化，请重新准备。',
-  AGENT_REQUEST_TIMEOUT: '助手回复时间较长，已收到的内容会保留，请稍后重试。',
+  AGENT_REQUEST_TIMEOUT: '这次处理超时了，请先核对已有结果，再继续安排。',
   AGENT_CLARIFICATION_LIMIT: '这项需求已补充多次，请拆成较小的安排后重新发送。',
-  AGENT_QUERY_FAILED: '助手暂时无法完成这次请求，已收到的内容会保留，请稍后重试。',
+  AGENT_QUERY_FAILED: '这次请求没能处理完成，请先核对已有结果，再继续安排。',
   AGENT_CANCELLED: '已停止本次回复，未执行待确认的操作。',
 }
 

@@ -22,7 +22,7 @@ export const agentRequestSchema = z.object({
 export type AgentChatRequest = z.infer<typeof agentRequestSchema>;
 export type ClarificationAnswer = { question: AgentClarification; values: Record<string, string> };
 // Internal model context is separate from the bounded original business request.
-export type AgentInvocationRequest = AgentChatRequest & { clarificationAnswers?: ClarificationAnswer[] };
+export type AgentInvocationRequest = AgentChatRequest & { clarificationAnswers?: ClarificationAnswer[]; rootRequestId?: string; answeredQuestionIds?: string[] };
 
 export type LessonCandidate = {
   kind: "LESSON";
@@ -125,6 +125,7 @@ export type AgentChatResponse = {
   mode: "QUERY_OR_CANDIDATE";
   candidate?: AgentCandidate;
   candidates?: AgentCandidate[];
+  steps?: import('../orchestration/teaching-coordinator.js').TaskResult[];
   clarification?: AgentClarification;
   knowledgeSources?: import('../retrieval/knowledge-retrieval.js').KnowledgeSource[];
   notices?: Array<'MEMORY_READ_UNAVAILABLE' | 'MEMORY_SAVE_UNAVAILABLE'>;
@@ -148,10 +149,12 @@ export type AgentEventLogger = (event: string, fields: Record<string, string | n
 
 export type AgentServiceOptions = {
   invokeAgent: AgentInvoker;
+  compactMemory?: (memory: AgentMemoryContext, turns: ConversationTurn[], input: AgentChatRequest, traceId: string, control: InvocationControl) => Promise<AgentMemoryContext>;
   sessions?: ConversationSessionStore;
   memoryStore?: AgentMemoryStore;
   runStore?: AgentRunStore;
   redisControl?: AgentControl;
+  taskGateway?: import('../infrastructure/task-queue.js').TaskGateway;
   logEvent?: AgentEventLogger;
   withRequestContext?: <T>(cookie: string | undefined, action: () => Promise<T>) => Promise<T>;
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
