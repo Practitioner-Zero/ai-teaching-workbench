@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { traceOperation } from '../infrastructure/telemetry.js';
 import { z } from 'zod';
 import { KnowledgeRetrievalError, type RuleIndex } from './milvus-rule-index.js';
 import { fuseRuleRanks, rankRulesLexically, ruleTerms, RULE_CANDIDATE_LIMIT, RULE_RESULT_LIMIT } from './rule-ranking.js';
@@ -30,6 +31,7 @@ export function createRuleRetriever(dependencies: {
   }
   return {
     async retrieve(workspaceId: string, query: string, signal?: AbortSignal) {
+      return traceOperation('agent.retrieval', { 'workspace.id': workspaceId, 'retrieval.semantic': !!dependencies.semantic, 'retrieval.rerank': !!dependencies.rerank }, async () => {
       try {
         signal?.throwIfAborted();
         z.string().min(1).max(1000).parse(query);
@@ -100,6 +102,7 @@ export function createRuleRetriever(dependencies: {
         if (error && typeof error === 'object' && 'status' in error && [401, 403].includes(Number(error.status))) throw error;
         throw new KnowledgeRetrievalError();
       }
+      });
     },
     async verify(workspaceId: string, sources: KnowledgeSource[]) {
       z.array(knowledgeSourceSchema).max(20).parse(sources);

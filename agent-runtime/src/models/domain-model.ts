@@ -2,6 +2,7 @@ import { ChatOpenAI } from '@langchain/openai';
 import { domainRouteSchema, domainReviewSchema } from '../domain/domain-policy.js';
 import { z } from 'zod';
 import { handoffSchema } from '../orchestration/teaching-coordinator.js';
+import { structuredModel } from './structured-output.js';
 
 // DeepSeek requires non-thinking mode for forced function selection.
 export const DOMAIN_MODEL_KWARGS = { thinking: { type: 'disabled' } } as const;
@@ -21,9 +22,9 @@ export const scheduleIntentSchema = z.object({
 // LangChain still parses and validates each result against the original schema.
 export function createDomainGuard(model: ChatOpenAI) {
   return {
-    handoff: model.withStructuredOutput(handoffSchema, { name: 'teaching_worker_handoff', method: 'functionCalling' }),
-    route: model.withStructuredOutput(domainRouteSchema, { name: 'teaching_domain_route', method: 'functionCalling' }),
-    review: model.withStructuredOutput(domainReviewSchema, { name: 'teaching_reply_review', method: 'functionCalling' }),
-    scheduleIntent: model.withStructuredOutput(scheduleIntentSchema, { name: 'teaching_schedule_completeness', method: 'functionCalling' }),
+    handoff: structuredModel(model, handoffSchema, 'teaching_worker_handoff'),
+    route: structuredModel(model, domainRouteSchema, 'teaching_domain_route'),
+    review: structuredModel(model, domainReviewSchema, 'teaching_reply_review'),
+    scheduleIntent: structuredModel(model, scheduleIntentSchema, 'teaching_schedule_completeness'),
   };
 }

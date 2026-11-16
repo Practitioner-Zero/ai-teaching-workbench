@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
 import { ApiRequestError } from '../../api/client'
@@ -12,6 +12,7 @@ import { CandidateCard, formatAgentAnswer } from './AgentCandidateCards'
 import { ClarificationForm } from './ClarificationForm'
 
 type ChatMessage = UIMessage<unknown, { result: AgentChatResponse; failure: { code: string; status: number; traceId: string } }>
+type PendingQuestion = { requestId: string; questionId: string }
 const prompts = ['这周我上了多少课，绩效课酬是多少？', '帮我看下本月的义务课时和绩效课时', '明天晚上 7 点给小明排一节 90 分钟数学一对一']
 
 function messageResult(message: ChatMessage) {
@@ -30,14 +31,20 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const [checking, setChecking] = useState(false)
   const [resumable, setResumable] = useState(false)
   const [hasNewReply, setHasNewReply] = useState(false)
-  const [answeredQuestions, setAnsweredQuestions] = useState<Set<string>>(() => {
+  const [initialMessageIds] = useState(() => new Set(historyMessages(history).map((message) => message.id)))
+  // Accepted means the server returned a complete result for that answer; it clears its draft.
+  const [acceptedQuestions, setAcceptedQuestions] = useState<Set<string>>(() => {
     const completed = history.filter(turn => turn.response)
     return new Set(completed.slice(1).flatMap(turn => turn.response?.clarification ? [turn.response.clarification.questionId] : []))
   })
+  // Closed means this question can no longer be answered (expired or replaced); its draft stays.
+  const [closedQuestions, setClosedQuestions] = useState<Set<string>>(() => new Set())
   const streamFailure = useRef<ApiRequestError | undefined>(undefined)
   const preflightFailure = useRef<ApiRequestError | undefined>(undefined)
   const [rejectedFields, setRejectedFields] = useState<string[]>([])
   const storageKey = 'teaching-workbench-agent-run:' + workspaceId + ':' + conversationId
+  const questionStorageKey = 'teaching-workbench-agent-question:' + workspaceId + ':' + conversationId
+  const pendingQuestion = useRef<PendingQuestion | undefined>(readPendingQuestion(questionStorageKey))
   const identity = useRef<AgentRunIdentity | undefined>(readRunIdentity(storageKey, workspaceId, conversationId)
     ?? readRunIdentity('teaching-workbench-agent-run:' + workspaceId, workspaceId, conversationId)
     ?? (history[0]?.state === 'RUNNING' ? { workspaceId, conversationId, requestId: history[0].requestId } : undefined))
@@ -88,7 +95,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     onFinish: ({ message: reply, isAbort, isError, isDisconnect }) => {
       if (isAbort || recoveringStream.current || lifecycle.current?.signal.aborted) return
       if (preflightFailure.current) { rejectClarification(); return }
-      if (!isError && !isDisconnect && messageResult(reply)) { acceptClarification(); setRunState('COMPLETED'); setError(''); refreshConversationList() }
+      if (!isError && !isDisconnect && messageResult(reply)) {
+        acceptClarification();
+        setAcceptedQuestionsForNext(reply)
+        setRunState('COMPLETED'); setError(''); refreshConversationList()
+      }
       else { setRunState('UNKNOWN'); setError(streamFailure.current ? getRequestError(streamFailure.current).message : '这次回复没有完整送达，已收到的内容已保留。请先核对结果，不用重复发送。') }
     },
   })
@@ -108,9 +119,18 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     })
   }, [history, setMessages])
   const latestQuestion = [...messages].reverse().map(messageResult).find(Boolean)?.clarification
-  function acceptClarification() {
-    const questionId = request.current?.clarification?.questionId
-    if (questionId) setAnsweredQuestions((current) => new Set([...current, questionId]))
+  function acceptClarification(questionId = request.current?.clarification?.questionId ?? answeredQuestionId()) {
+    if (questionId) setAcceptedQuestions((current) => new Set([...current, questionId]))
+  }
+  function answeredQuestionId() {
+    const saved = pendingQuestion.current
+    return saved && saved.requestId === identity.current?.requestId ? saved.questionId : undefined
+  }
+  /** A complete result may itself raise a follow-up question; only a superseded one is closed. */
+  function setAcceptedQuestionsForNext(reply: ChatMessage) {
+    const answered = request.current?.clarification?.questionId
+    const next = messageResult(reply)?.clarification?.questionId
+    if (answered && next && answered !== next) setClosedQuestions((current) => new Set([...current, answered]))
   }
   function rejectClarification() {
     const failure = preflightFailure.current!
@@ -118,7 +138,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     setError(getRequestError(failure).message)
     const fields = failure.details?.fieldErrors
     setRejectedFields(fields && typeof fields === 'object' ? Object.keys(fields) : [])
-    if (failure.code === 'AGENT_CLARIFICATION_EXPIRED') acceptClarification()
+    // Expiry disables the form but keeps the stored draft so the user can reuse it.
+    const questionId = request.current?.clarification?.questionId
+    if (failure.code === 'AGENT_CLARIFICATION_EXPIRED' && questionId)
+      setClosedQuestions((current) => new Set([...current, questionId]))
     identity.current = undefined
     try { sessionStorage.removeItem(storageKey) } catch { /* Current tab can still retry. */ }
   }
@@ -152,6 +175,21 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   }, [])
   useEffect(() => {
+    const panel = transcript.current
+    if (!panel) return
+    // A shrinking viewport raises the maximum scroll offset; keep following only if the reader was at the bottom.
+    const keepFollowing = () => {
+      if (!nearBottom.current) return
+      requestAnimationFrame(() => { panel.scrollTop = panel.scrollHeight })
+    }
+    window.addEventListener('resize', keepFollowing)
+    window.visualViewport?.addEventListener('resize', keepFollowing)
+    return () => {
+      window.removeEventListener('resize', keepFollowing)
+      window.visualViewport?.removeEventListener('resize', keepFollowing)
+    }
+  }, [])
+  useEffect(() => {
     const controller = new AbortController()
     lifecycle.current = controller
     return () => { controller.abort(); void stop() }
@@ -179,6 +217,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     request.current = { workspaceId, conversationId, requestId: newIdempotencyKey(), message: value, ...(clarification ? { clarification } : {}) }
     identity.current = { workspaceId, conversationId, requestId: request.current.requestId }
     try { sessionStorage.setItem(storageKey, JSON.stringify(identity.current)) } catch { /* Storage may be disabled; current-tab recovery remains available. */ }
+    try {
+      if (clarification) sessionStorage.setItem(questionStorageKey, JSON.stringify({ requestId: request.current.requestId, questionId: clarification.questionId }))
+      else sessionStorage.removeItem(questionStorageKey)
+    } catch { /* Current-tab recovery keeps the same reference. */ }
+    pendingQuestion.current = clarification ? { requestId: request.current.requestId, questionId: clarification.questionId } : undefined
     setError('')
     streamFailure.current = undefined
     preflightFailure.current = undefined
@@ -199,9 +242,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     try {
       const timeout = AbortSignal.timeout(resume ? 120000 : 15000)
       const requestSignal = AbortSignal.any([timeout, ...(signal ? [signal] : []), ...(mountedSignal ? [mountedSignal] : [])])
+      const runIdentity = pickRunIdentity(target)
       const snapshot: AgentRunSnapshot = resume
-        ? { requestId: target.requestId, conversationId: target.conversationId, state: 'COMPLETED', response: await agentApi.resume(target, requestSignal) }
-        : await (cancel ? agentApi.cancel(target, requestSignal) : agentApi.status(target, requestSignal))
+        ? { requestId: target.requestId, conversationId: target.conversationId, state: 'COMPLETED', response: await agentApi.resume(runIdentity, requestSignal) }
+        : await (cancel ? agentApi.cancel(runIdentity, requestSignal) : agentApi.status(runIdentity, requestSignal))
       if (requestSignal.aborted || identity.current?.requestId !== target.requestId) return
       if (snapshot.requestId !== target.requestId || snapshot.conversationId !== target.conversationId) throw new Error('Recovery identity mismatch')
       if (cancel || snapshot.state === 'COMPLETED') {
@@ -210,8 +254,9 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       }
       if (signal?.aborted || mountedSignal?.aborted || identity.current?.requestId !== target.requestId) return
       if (snapshot.state === 'COMPLETED') {
-        acceptClarification()
         if (!snapshot.response) throw new Error('Missing recovered response')
+        // The answer counts as accepted only after a validated result exists.
+        acceptClarification(answeredQuestionId())
         const result = snapshot.response
         setMessages((current) => {
           const userIndex = current.findIndex((message) => message.id === 'user:' + target.requestId)
@@ -238,7 +283,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   function submit(event: FormEvent) { event.preventDefault(); void ask(draft) }
   return <section className="agent-conversation" aria-label="教学助手对话">
     <Header title="AI 助手" subtitle="课怎么排、课酬怎么算，一起理清楚" />
-    <div className="agent-transcript" ref={transcript} aria-label="会话记录" onScroll={() => {
+    <div className="agent-transcript" ref={transcript} aria-label="会话记录" onWheel={(event) => {
+      // Stop following as soon as the reader scrolls upward; the next onScroll keeps the final position authoritative.
+      if (event.deltaY < 0) nearBottom.current = false
+    }} onScroll={() => {
       const panel = transcript.current
       if (!panel) return
       nearBottom.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
@@ -254,10 +302,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       {messages.map((entry) => {
         const result = messageResult(entry)
         const candidates = result?.candidates ?? (result?.candidate ? [result.candidate] : [])
+        const animateText = entry.role === 'assistant' && !initialMessageIds.has(entry.id)
         return <article className="agent-turn" key={entry.id}>
           <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
             <b>{entry.role === 'user' ? '你' : '教学助手'}</b>
-            {entry.parts.map((part, index) => part.type === 'text' ? <div className="agent-markdown" key={index}>{formatAgentAnswer(part.text)}</div> : null)}
+            {entry.parts.map((part, index) => part.type === 'text' ? <TypewriterMarkdown key={index} text={part.text} animate={animateText} /> : null)}
           </div>
           {candidates.map((item) => <CandidateAction key={item.id} candidate={item} workspaceId={workspaceId} disabled={blocked} />)}
           {!!result?.knowledgeSources?.length && <details className="agent-knowledge-sources">
@@ -269,7 +318,13 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             </section>)}
           </details>}
           {result?.notices?.map((code) => <p className="agent-safety-note" role="status" key={code}>{code === 'MEMORY_READ_UNAVAILABLE' ? '暂时没能找回之前的对话和表达偏好，本次仅参考当前可用内容。' : '这次对话暂时没能保存，重新打开后可能需要补充说明。'}</p>)}
-          {result?.clarification && <ClarificationForm key={result.clarification.questionId} question={result.clarification} rejected={request.current?.clarification?.questionId === result.clarification.questionId ? rejectedFields : undefined} disabled={blocked || answeredQuestions.has(result.clarification.questionId) || latestQuestion?.questionId !== result.clarification.questionId} onReply={(values) => void ask('已补充所选信息，请继续处理原来的完整需求。', { questionId: result.clarification!.questionId, values })} />}
+          {result?.steps?.length ? <StepResults steps={result.steps} candidates={candidates} workspaceId={workspaceId} /> : null}
+          {result?.clarification && <ClarificationForm key={result.clarification.questionId} question={result.clarification}
+            draftKey={'teaching-workbench-agent-clarification:' + workspaceId + ':' + conversationId + ':' + result.clarification.questionId}
+            accepted={acceptedQuestions.has(result.clarification.questionId)}
+            rejected={request.current?.clarification?.questionId === result.clarification.questionId ? rejectedFields : undefined}
+            disabled={blocked || acceptedQuestions.has(result.clarification.questionId) || closedQuestions.has(result.clarification.questionId) || latestQuestion?.questionId !== result.clarification.questionId}
+            onReply={(values) => void ask('已补充所选信息，请继续处理原来的完整需求。', { questionId: result.clarification!.questionId, values })} />}
         </article>
       })}
       {error && <div className="agent-message error" role="alert"><b>这次没有完整完成</b><span>{error}</span></div>}
@@ -292,6 +347,65 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   </section>
 }
 
+/** Reveal newly received assistant text progressively without changing the stored message. */
+function TypewriterMarkdown({ text, animate }: { text: string; animate: boolean }) {
+  const [visibleLength, setVisibleLength] = useState(animate ? 0 : text.length)
+  const visibleRef = useRef(animate ? 0 : text.length)
+  const previousText = useRef(text)
+  const [typing, setTyping] = useState(false)
+
+  useEffect(() => {
+    const target = text
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!animate || reducedMotion) {
+      visibleRef.current = target.length
+      setVisibleLength(target.length)
+      setTyping(false)
+      previousText.current = target
+      return
+    }
+    if (!target.startsWith(previousText.current)) {
+      visibleRef.current = 0
+      setVisibleLength(0)
+    }
+    previousText.current = target
+    if (visibleRef.current >= target.length) {
+      setTyping(false)
+      return
+    }
+    setTyping(true)
+    let frame = 0
+    let last = performance.now()
+    const duration = Math.min(2_200, Math.max(600, target.length * 14))
+    const charsPerMs = target.length / duration
+    const tick = (now: number) => {
+      const pending = target.length - visibleRef.current
+      if (pending <= 0) {
+        setTyping(false)
+        return
+      }
+      const next = Math.min(target.length, visibleRef.current + Math.max(1, Math.ceil(charsPerMs * Math.max(8, now - last))))
+      last = now
+      visibleRef.current = next
+      setVisibleLength(next)
+      if (next < target.length) frame = requestAnimationFrame(tick)
+      else setTyping(false)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [animate, text])
+
+  if (!typing) return <div className="agent-markdown">{formatAgentAnswer(text)}</div>
+  return <div className="agent-typewriter agent-typing" data-typing="true">
+    {/* Reserve the final layout so progressive text never pushes the transcript around. */}
+    <div className="agent-typewriter-measure" aria-hidden="true">{formatAgentAnswer(text)}</div>
+    <div className="agent-markdown agent-typewriter-live">
+      {formatAgentAnswer(text.slice(0, visibleLength))}
+      <span className="agent-typing-caret" aria-hidden="true" />
+    </div>
+  </div>
+}
+
 const runStatusText: Record<AgentRunSnapshot['state'], string> = {
   RUNNING: '仍在处理，稍后会核对结果。',
   STOPPING: '正在停止，请稍候确认结果…',
@@ -310,6 +424,20 @@ function readRunIdentity(key: string, workspaceId: string, conversationId: strin
   } catch { /* A browser cache is not an authoritative result. */ }
 }
 
+/** Local-only marker of which question the restored run was answering. */
+function readPendingQuestion(key: string): PendingQuestion | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as PendingQuestion | null
+    if (saved && typeof saved.requestId === 'string' && typeof saved.questionId === 'string' &&
+      /^[0-9a-f-]{36}$/i.test(saved.requestId) && /^[0-9a-f-]{36}$/i.test(saved.questionId)) return saved
+  } catch { /* Ignore an unreadable local marker. */ }
+}
+
+/** Status and cancel accept exactly three fields. */
+function pickRunIdentity(identity: AgentRunIdentity): AgentRunIdentity {
+  return { workspaceId: identity.workspaceId, conversationId: identity.conversationId, requestId: identity.requestId }
+}
+
 function historyMessages(history: AgentHistoryTurn[]): ChatMessage[] {
   return [...history].reverse().flatMap((turn): ChatMessage[] => [
     { id: 'user:' + turn.requestId, role: 'user', parts: [{ type: 'text', text: turn.message || '这条提问暂时无法显示。' }] },
@@ -323,16 +451,7 @@ function CandidateAction({ candidate, workspaceId, disabled }: { candidate: Agen
   const queryClient = useQueryClient()
   const [dismissed, setDismissed] = useState(false)
   const queryKey = ['workspace', workspaceId, 'agent-candidate-status', candidate.id]
-  const state = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const result = await agentCandidateApi.status(workspaceId, candidate.id, signal)
-      if (result.id !== candidate.id || result.kind !== candidate.kind || !['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED'].includes(result.status)) throw new Error('Invalid candidate state')
-      return result
-    },
-    retry: false,
-    refetchInterval: (query) => query.state.data?.status === 'EXECUTING' && query.state.dataUpdateCount < 12 ? 2500 : false,
-  })
+  const state = useQuery({ ...candidateStatusQuery(candidate, workspaceId) })
   const executed = state.data?.status === 'EXECUTED'
   const deadlinePassed = useExpired(state.data?.expiresAt ?? candidate.expiresAt)
   const expired = !executed && state.data?.status !== 'EXECUTING' && (state.data?.status === 'EXPIRED' || (state.data?.status === 'READY_FOR_CONFIRMATION' && deadlinePassed))
@@ -375,6 +494,51 @@ function useExpired(expiresAt: string) {
     }
   }, [expiresAt])
   return expired
+}
+
+const stepStatusText: Record<NonNullable<AgentChatResponse['steps']>[number]['status'], string> = {
+  NEEDS_INPUT: '等你补充', AWAITING_CONFIRMATION: '待你确认', RESULT_RETURNED: '已返回结果', NEEDS_REVIEW: '需要核对',
+}
+
+/** A step never claims success: writes only become complete after candidate receipts say EXECUTED. */
+function StepResults({ steps, candidates, workspaceId }: {
+  steps: NonNullable<AgentChatResponse['steps']>; candidates: AgentCandidate[]; workspaceId: string
+}) {
+  const referenced = [...new Map(steps.flatMap((step) => step.candidateIds)
+    .map((id) => candidates.find((candidate) => candidate.id === id))
+    .filter((candidate): candidate is AgentCandidate => !!candidate)
+    .map((candidate) => [candidate.id, candidate])).values()]
+  const receipts = useQueries({ queries: referenced.map((candidate) => candidateStatusQuery(candidate, workspaceId)) })
+  const receiptByCandidate = new Map(referenced.map((candidate, index) => [candidate.id, receipts[index]]))
+  return <ol className="agent-steps" aria-label="这次的处理进度">{steps.map((step) => {
+    // A candidate id absent from this response cannot prove anything about the step.
+    const allExecuted = step.candidateIds.length > 0 && step.candidateIds.every((id) => {
+      const receipt = receiptByCandidate.get(id)
+      return receipt?.data?.id === id && receipt.data.kind === candidates.find((candidate) => candidate.id === id)?.kind &&
+        receipt.data.status === 'EXECUTED'
+    })
+    return <li key={step.id} className={'agent-step step-' + step.status.toLowerCase()}>
+      <span>{allExecuted ? '已执行' : stepStatusText[step.status]}</span>
+      <b>{step.label}</b>
+      {!!step.candidateIds.length && <small>{allExecuted ? '这项已经写入记录。'
+        : stepStatusText[step.status] === '待你确认' ? '确认后才会写入记录。' : '还没有确认写入成功。'}</small>}
+    </li>
+  })}</ol>
+}
+
+function candidateStatusQuery(candidate: Pick<AgentCandidate, 'id' | 'kind'>, workspaceId: string) {
+  return {
+    queryKey: ['workspace', workspaceId, 'agent-candidate-status', candidate.id],
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const result = await agentCandidateApi.status(workspaceId, candidate.id, signal)
+      if (result.id !== candidate.id || result.kind !== candidate.kind ||
+        !['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED'].includes(result.status)) throw new Error('Invalid candidate state')
+      return result
+    },
+    retry: false,
+    refetchInterval: (query: { state: { data?: AgentCandidateStatus; dataUpdateCount: number } }) =>
+      query.state.data?.status === 'EXECUTING' && query.state.dataUpdateCount < 12 ? 2500 : false,
+  }
 }
 
 async function executeCandidate(workspaceId: string, candidate: AgentCandidate) {

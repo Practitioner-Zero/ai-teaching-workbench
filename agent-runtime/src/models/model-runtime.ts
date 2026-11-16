@@ -1,5 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import { usageSource } from './structured-output.js';
+import { modelTraceContext } from './model-tracing.js';
+import { traceOperation } from '../infrastructure/telemetry.js';
 
 export const runtimeBudgetSchema = z.object({ attempts: z.number().int().min(0).max(24), tokens: z.number().int().nonnegative() }).strict();
 export type RuntimeBudget = z.infer<typeof runtimeBudgetSchema>;
@@ -25,7 +28,7 @@ export function createModelRuntime(options: ModelRuntimeOptions) {
     }
   };
   return {
-    async invoke<T>(purpose: 'route' | 'reason' | 'review' | 'schedule_intent' | 'handoff', operation: () => Promise<T>): Promise<T> {
+    async invoke<T>(purpose: 'route' | 'reason' | 'review' | 'schedule_intent' | 'handoff' | 'summary', operation: () => Promise<T>): Promise<T> {
       for (let attempt = 1; ; attempt++) {
         options.signal.throwIfAborted();
         if (attempts >= 24) throw Object.assign(new Error('Model attempt budget exhausted'), { code: 'AGENT_BUDGET_EXCEEDED' });
@@ -36,7 +39,8 @@ export function createModelRuntime(options: ModelRuntimeOptions) {
         options.signal.throwIfAborted();
         const started = Date.now();
         let result: T;
-        try { result = await operation(); } catch (error) {
+        try { result = await traceOperation('agent.model', { 'model.name': options.model, 'model.purpose': purpose, 'model.attempt': attempt, 'request.id': options.requestId },
+          () => modelTraceContext.run({ traceId: options.traceId, workspaceId: options.workspaceId, requestId: options.requestId, purpose }, operation)); } catch (error) {
           const status = httpStatus(error);
           const retry = !options.signal.aborted && attempt < 2 && retryable(error, status);
           const fields: Fields = { traceId: options.traceId, workspaceId: options.workspaceId, requestId: options.requestId,
@@ -64,6 +68,7 @@ export function createModelRuntime(options: ModelRuntimeOptions) {
 }
 
 export function modelUsage(result: unknown): { usageKnown: number; inputTokens?: number; outputTokens?: number; totalTokens?: number } {
+  result = usageSource(result);
   if (!result || typeof result !== 'object' || !('usage_metadata' in result)) return { usageKnown: 0 };
   const usage = result.usage_metadata;
   if (!usage || typeof usage !== 'object' || !('input_tokens' in usage) || !('output_tokens' in usage) || !('total_tokens' in usage)) return { usageKnown: 0 };

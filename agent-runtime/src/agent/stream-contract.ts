@@ -28,6 +28,31 @@ export const clarificationSchema = clarificationInputSchema.safeExtend({ questio
 
 export const clarificationReplySchema = z.object({ questionId: z.string().uuid(), values: z.record(z.string(), z.string().max(500)) });
 
+/** Server-owned links between one question field and its source question/task. */
+export const clarificationBindingSchema = z.object({
+  fieldId: z.string().max(40), questionId: z.string().uuid(), sourceFieldId: z.string().max(40),
+}).strict();
+export const questionTargetSchema = z.object({
+  questionId: z.string().uuid(), taskId: z.string().max(40),
+  // Only needed when one rendered form merges fields owned by several tasks.
+  fieldIds: z.array(z.string().max(40)).max(48).optional(),
+}).strict();
+export const clarificationPreparationSchema = z.object({
+  clarification: clarificationSchema.optional(),
+  questionIds: z.array(z.string().uuid()).max(48).optional(),
+  bindings: z.array(clarificationBindingSchema).max(48).optional(),
+  questionTargets: z.array(questionTargetSchema).max(48).optional(),
+  targetTaskIds: z.array(z.string().max(40)).max(20).optional(),
+}).strict().superRefine((preparation, context) => {
+  const ids = new Set(preparation.questionIds ?? []);
+  if (preparation.clarification && ids.size && !ids.has(preparation.clarification.questionId)) context.addIssue({ code: 'custom', message: 'Prepared question identity missing' });
+  if ((preparation.bindings ?? []).some(binding => !ids.has(binding.questionId))) context.addIssue({ code: 'custom', message: 'Binding without prepared question' });
+  if ((preparation.questionTargets ?? []).some(target => !ids.has(target.questionId))) context.addIssue({ code: 'custom', message: 'Target without prepared question' });
+  const targets = new Set((preparation.questionTargets ?? []).map(target => target.taskId));
+  if ((preparation.targetTaskIds ?? []).some(taskId => !targets.has(taskId))) context.addIssue({ code: 'custom', message: 'Task target without question' });
+});
+export type ClarificationPreparation = z.infer<typeof clarificationPreparationSchema>;
+
 export function validateClarificationReply(question: AgentClarification, values: Record<string, string>): boolean {
   return Object.keys(clarificationErrors(question, values)).length === 0;
 }
@@ -35,7 +60,7 @@ export function validateClarificationReply(question: AgentClarification, values:
 export type AgentClarification = z.infer<typeof clarificationSchema>;
 export type InvocationControl = {
   routePersistence?: { checkpoint?: import('../domain/domain-policy.js').DomainRoute; save(route: import('../domain/domain-policy.js').DomainRoute): Promise<void> };
-  preparationPersistence?: { checkpoint?: { clarification?: AgentClarification }; save(value: { clarification?: AgentClarification }): Promise<void> };
+  preparationPersistence?: { checkpoint?: ClarificationPreparation; save(value: ClarificationPreparation): Promise<void> };
   budgetPersistence?: import('../models/model-runtime.js').BudgetPersistence;
   coordinatorPersistence?: import('../orchestration/teaching-coordinator.js').CoordinatorPersistence;
   graphPersistence?: import('../orchestration/teaching-graph.js').GraphPersistence;

@@ -1,17 +1,30 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AgentClarification } from '../../api/types'
 import { clarificationErrors, selectedValues } from '../../../../shared/clarification'
 import { DateTimeControl, ValueSelect } from '../../components/ThemedControls'
+import { clearClarificationDraft, draftFingerprint, readClarificationDraft, writeClarificationDraft } from './clarificationDraft'
 
-export function ClarificationForm({ question, disabled, rejected, onReply }: {
+export function ClarificationForm({ question, disabled, rejected, draftKey, accepted, onReply }: {
   question: AgentClarification
   disabled: boolean
   rejected?: string[]
+  draftKey: string
+  accepted: boolean
   onReply: (values: Record<string, string>) => void
 }) {
-  const [values, setValues] = useState<Record<string, string>>({})
+  const storage = typeof sessionStorage === 'undefined' ? undefined : sessionStorage
+  // The question object identity changes on re-render; only its stable shape should re-read storage.
+  const fingerprint = useMemo(() => draftFingerprint(question), [question])
+  const [values, setValues] = useState<Record<string, string>>(() => storage ? readClarificationDraft(storage, draftKey, question)?.values ?? {} : {})
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [otherFields, setOtherFields] = useState<Record<string, boolean>>({})
+  const [otherFields, setOtherFields] = useState<Record<string, boolean>>(() => storage ? readClarificationDraft(storage, draftKey, question)?.otherFields ?? {} : {})
+  useEffect(() => {
+    if (!storage) return
+    if (accepted) clearClarificationDraft(storage, draftKey)
+    else writeClarificationDraft(storage, draftKey, question, values, otherFields)
+    // Deliberately keyed by the shape fingerprint so identical state rewrites stay quiet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accepted, draftKey, fingerprint, otherFields, storage, values])
   function update(id: string, value: string) {
     setValues((current) => ({ ...current, [id]: value }))
     setErrors((current) => { const next = { ...current }; delete next[id]; return next })
@@ -23,7 +36,7 @@ export function ClarificationForm({ question, disabled, rejected, onReply }: {
     setErrors(invalid)
     if (!Object.keys(invalid).length) onReply(values)
   }}>
-    <h3>{question.title}</h3><p>点一点、补一补，接着帮你办，不用从头再说。</p>
+    <h3>{question.title}</h3><p>{accepted ? '这次补充已经收到，接着处理原来的安排。' : '点一点、补一补，接着帮你办，不用从头再说。'}</p>
     <fieldset disabled={disabled}>
       {question.fields.map((field, index) => {
         const value = values[field.id] ?? ''

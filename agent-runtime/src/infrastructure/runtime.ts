@@ -1,9 +1,11 @@
-import { coordinateTeaching, type WorkerRole } from '../orchestration/teaching-coordinator.js';
+import { coordinateTeaching, coordinatorResults, graphMessages, type CoordinatorCheckpoint, type WorkerRole } from '../orchestration/teaching-coordinator.js';
 import { buildScheduleClarification } from '../agent/schedule-clarification.js';
 import { prepareClarification } from '../agent/clarification-policy.js';
 import { DOMAIN_ROUTE_PROMPT, DOMAIN_REVIEW_PROMPT, domainRouteSchema, runScopedTeachingRequest } from '../domain/domain-policy.js';
 import { createDomainGuard } from '../models/domain-model.js';
-import { createModelRuntime } from '../models/model-runtime.js';
+import { createModelRuntime, modelUsage } from '../models/model-runtime.js';
+import { structuredModel } from '../models/structured-output.js';
+import { compactConversationMemory, memorySummarySchema, MEMORY_SUMMARY_PROMPT } from '../context/memory-compaction.js';
 import { extractToolResults } from '../orchestration/tool-results.js';
 import { createHttpRunStore } from './run-store.js';
 import { connectRedisControl } from './redis-control.js';
@@ -21,8 +23,10 @@ import { createTeachingAgentFactory } from '../orchestration/teaching-agent.js';
 import { logEvent } from './telemetry.js';
 import { messageText } from '../domain/message-text.js';
 import { createLlamaRetriever, readLlamaRetrievalConfig } from '../retrieval/llama-retriever.js';
+import { createTaskGateway, queueConnection } from './task-queue.js';
+import { createDispatchClient } from './worker-dispatch.js';
 
-export function createRuntimeOptions(env: NodeJS.ProcessEnv) {
+export function createRuntimeOptions(env: NodeJS.ProcessEnv, role: 'gateway' | 'worker' = 'gateway') {
 function required(name: string) { const value = env[name]; if (!value) throw new Error(`Missing environment variable: ${name}`); return value; }
 const configuration = {
   port: Number(env.PORT ?? 18081),
@@ -32,8 +36,16 @@ const configuration = {
   apiKey: required("DEEPSEEK_API_KEY"),
   baseUrl: required("DEEPSEEK_BASE_URL"),
 };
+// Validate before opening any Redis connections.
+if (env.AGENT_QUEUE_ENABLED === 'true') {
+  if (!env.REDIS_URL) throw new Error('Agent queue requires REDIS_URL');
+  queueConnection(env.REDIS_URL);
+}
 
-const backend = createBackendClient(configuration.backendBaseUrl);
+const backend = createBackendClient(configuration.backendBaseUrl, configuration.serviceToken);
+// Control traffic must never re-enter the scoped Worker grant mutex.
+const dispatchBackend = createBackendClient(configuration.backendBaseUrl);
+const dispatch = createDispatchClient(dispatchBackend.request, configuration.serviceToken);
 const backendRequest = backend.request;
 const backendFetch = backend.request;
 const data = createTeachingData(backendRequest);
@@ -58,11 +70,21 @@ const ruleRetriever = createRuleRetriever({
 
 const createTeachingQueryAgent = createTeachingAgentFactory({ ...data, backendRequest, ruleRetriever, requestSignal: backend.signal, createModel });
 const serviceOptions: AgentServiceOptions = {
-  redisControl: env.REDIS_URL ? connectRedisControl(env.REDIS_URL) : undefined,
   withRequestContext: (cookie, action) => backend.withCookie(cookie, action),
   authorizeWorkspace: async (workspaceId) => { await backendRequest(`/api/workspaces/${workspaceId}/bootstrap`); },
   memoryStore: createAgentMemoryStore(backendRequest),
   runStore: createHttpRunStore(backendRequest, configuration.serviceToken),
+  compactMemory: async (memory, turns, input, traceId, control) => {
+    const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(control.signal ? [control.signal] : [])]);
+    const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId,
+      model: configuration.model, signal, log: logEvent, persistence: control.budgetPersistence });
+    return compactConversationMemory(memory, turns, async source => {
+      const summary = await runtime.invoke('summary', () => structuredModel(createModel('guard'), memorySummarySchema, 'teaching_memory_summary').invoke([
+        { role: 'system', content: MEMORY_SUMMARY_PROMPT }, { role: 'user', content: JSON.stringify(source) },
+      ], { signal }));
+      return { summary, ...modelUsage(summary) };
+    });
+  },
   invokeAgent: async (input, memory, traceId, cookie, control) => backend.withCookie(cookie, async () => {
     const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(control?.signal ? [control.signal] : [])]);
     return backend.withSignal(signal, async () => {
@@ -80,22 +102,26 @@ const serviceOptions: AgentServiceOptions = {
         return route;
       },
       invoke: async (scopedMessage, requests) => {
+        let checkpoint: CoordinatorCheckpoint | undefined = control?.coordinatorPersistence?.checkpoint;
         const execute = async (task: string, role: WorkerRole | undefined, persistence?: import('../orchestration/teaching-graph.js').GraphPersistence) => {
-          const agent = await createTeachingQueryAgent(input.workspaceId, task, input.requestId, traceId, memory, persistence, runtime, role);
+          const agent = await createTeachingQueryAgent(input.workspaceId, task, input.rootRequestId ?? input.requestId, traceId, memory, persistence, runtime, role);
           const modelMessage = JSON.stringify({ task, originalRequest: scopedMessage, clarificationAnswers: input.clarificationAnswers ?? [] });
           return agent.invoke({ messages: persistence?.checkpoint ? [] : [...memory.recentTurns, { role: 'user', content: modelMessage }] }, { signal, recursionLimit: 26 });
         };
         // Existing single-graph checkpoints retain their original execution path.
         const result = control?.graphPersistence?.checkpoint
           ? await execute(scopedMessage, undefined, control.graphPersistence)
-          : await coordinateTeaching({ requests, signal, persistence: control?.coordinatorPersistence,
+          : await coordinateTeaching({ requests, signal, persistence: { checkpoint, save: async value => {
+            await control?.coordinatorPersistence?.save(value); checkpoint = structuredClone(value);
+          } },
             plan: () => runtime.invoke('handoff', () => domainGuard.handoff.invoke([
               { role: 'system', content: '逐项分配教学工作台任务，每个requestIndex必须出现且仅出现一次。schedule排课改课取消，records课后记录，catalog学生科目资料，knowledge机构规则，summary课时课酬查询，preferences回答偏好，help使用帮助。不要执行任务，不得遗漏、合并或添加事项。' },
               { role: 'user', content: JSON.stringify(requests) },
             ], { signal })),
             execute: (task, role, persistence) => execute(task, role, persistence),
           });
-        let { candidates, clarification } = extractToolResults(result.messages);
+        const extracted = extractToolResults(result.messages, input.answeredQuestionIds);
+        let { candidates, clarification } = extracted;
         const evidence = extractKnowledgeEvidence(result.messages, input.workspaceId);
         const knowledgeEmpty = result.messages.some(message => message.getType() === 'tool' && message.name === 'get_knowledge_rules')
           && !evidence.failed && evidence.sources.length === 0;
@@ -109,28 +135,55 @@ const serviceOptions: AgentServiceOptions = {
           }
         }
         let generatedClarification = false;
-        if (control?.preparationPersistence?.checkpoint) {
-          clarification = control.preparationPersistence.checkpoint.clarification ?? clarification;
+        let clarificationTargetTaskIds = control?.preparationPersistence?.checkpoint?.targetTaskIds ?? [];
+        let clarificationBindings = extracted.clarificationBindings;
+        let questionTargets = control?.preparationPersistence?.checkpoint?.questionTargets ?? [];
+        const persistedPreparation = control?.preparationPersistence?.checkpoint;
+        if (persistedPreparation) {
+          clarification = persistedPreparation.clarification ?? clarification;
+          clarificationBindings = persistedPreparation.bindings?.length ? persistedPreparation.bindings : clarificationBindings;
         } else if (!clarification) {
           const completeness = await runtime.invoke('schedule_intent', () => domainGuard.scheduleIntent.invoke([
             { role: 'system', content: '你只负责判断教师是否在处理排课，并按每节课列出缺少的字段。不要回答业务，不要猜测任何字段。若不是排课，items必须为空。批量排课要逐节保留。' },
             { role: 'user', content: JSON.stringify({ request: scopedMessage, answers: input.clarificationAnswers, recentContext: memory.recentTurns.slice(-6), preparedCandidates: candidates.map((candidate) => candidate.kind === 'LESSON' ? candidate.preview : undefined).filter(Boolean) }) },
           ], { signal }));
           if (completeness.isScheduleRequest && completeness.items.some((item) => item.missing.length)) {
+            // Ownership comes from actual schedule tasks; refuse a positional guess when counts differ.
+            const scheduleTasks = checkpoint?.tasks.filter(task => task.role === 'schedule' && task.status === 'done') ?? [];
+            if (scheduleTasks.length !== completeness.items.length)
+              throw Object.assign(new Error('Schedule clarification target ambiguous'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
+            clarificationTargetTaskIds = scheduleTasks.map(task => task.id);
+            if (!clarificationTargetTaskIds.length) throw Object.assign(new Error('Schedule clarification target unavailable'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
             const catalog = await loadWorkspaceCatalog(input.workspaceId);
             const generated = buildScheduleClarification(completeness.items);
             const prepared = prepareClarification(generated, catalog);
             clarification = { ...prepared, questionId: crypto.randomUUID() };
+            clarificationBindings = prepared.fields.map(field => ({ fieldId: field.id, questionId: clarification!.questionId, sourceFieldId: field.id }));
+            // Item order and field ids are generated together, so field ownership is explicit.
+            questionTargets = scheduleTasks.map((task, index) => ({ questionId: clarification!.questionId, taskId: task.id,
+              fieldIds: prepared.fields.map(field => field.id).filter(id => id.startsWith(`lesson_${index + 1}_`)) }))
+              .filter(target => target.fieldIds.length);
             generatedClarification = true;
           }
         }
-        if (!control?.preparationPersistence?.checkpoint) await control?.preparationPersistence?.save({ clarification });
+        const mergedTargets = [...new Set([...questionTargets.map(target => target.taskId), ...clarificationTargetTaskIds])];
+        // Tool-asked questions belong to the worker whose receipt produced them.
+        const toolTargets = checkpoint?.tasks.flatMap(task => task.graph
+          ? extractToolResults(graphMessages(task.graph), input.answeredQuestionIds).questionIds.map(questionId => ({ questionId, taskId: task.id }))
+          : []) ?? [];
+        const allQuestionTargets = [...questionTargets, ...toolTargets.filter(target =>
+          !questionTargets.some(owned => owned.questionId === target.questionId && owned.taskId === target.taskId))];
+        const allTargets = [...new Set([...mergedTargets, ...toolTargets.map(target => target.taskId)])];
+        if (!persistedPreparation) await control?.preparationPersistence?.save({ clarification,
+          questionIds: clarification ? [...new Set([clarification.questionId, ...extracted.questionIds])] : extracted.questionIds,
+          bindings: clarificationBindings, questionTargets: allQuestionTargets, targetTaskIds: allTargets });
         const notices = [knowledgeUnavailable
           ? '机构规则这项暂时未能核对，请稍后重试；其他事项的结果已保留。'
           : knowledgeEmpty ? '机构规则这项暂时没有找到依据，相关结论还不能确定。' : '',
           generatedClarification ? '我把每节课要补的信息放在下面了，选好后我们接着安排。' : ''].filter(Boolean);
         return { answer: [messageText(result.messages.at(-1)?.content), ...notices].filter(Boolean).join('\n\n'),
-          candidate: candidates[0], candidates, clarification, knowledgeSources: knowledgeUnavailable ? [] : evidence.sources };
+          candidate: candidates[0], candidates, clarification, steps: checkpoint ? coordinatorResults(checkpoint, input.answeredQuestionIds, allTargets) : undefined,
+          knowledgeSources: knowledgeUnavailable ? [] : evidence.sources };
       },
       review: (answer) => runtime.invoke('review', () => domainGuard.review.invoke([
         { role: 'system', content: DOMAIN_REVIEW_PROMPT },
@@ -143,5 +196,17 @@ const serviceOptions: AgentServiceOptions = {
   logEvent,
 };
 
-return { port: configuration.port, host: '127.0.0.1', serviceOptions };
+// Open network resources only after all configuration and adapters are valid.
+const dispatchRunStore = createHttpRunStore(dispatchBackend.request, configuration.serviceToken);
+serviceOptions.redisControl = env.REDIS_URL ? connectRedisControl(env.REDIS_URL) : undefined;
+try {
+  if (env.AGENT_QUEUE_ENABLED === 'true' && role === 'gateway') {
+    serviceOptions.taskGateway = createTaskGateway({ url: env.REDIS_URL!, dispatch,
+      backend: dispatchBackend, runStore: dispatchRunStore });
+  }
+} catch (error) {
+  void serviceOptions.redisControl?.close();
+  throw error;
+}
+return { port: configuration.port, host: '127.0.0.1', serviceOptions, backend, dispatch };
 }

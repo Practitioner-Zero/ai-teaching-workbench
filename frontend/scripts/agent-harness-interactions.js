@@ -10,7 +10,9 @@ async (page) => {
   await page.unroute('**/api/agent/chat/stream')
   await page.evaluate(() => {
     for (const key of Object.keys(sessionStorage)) {
-      if (key === 'teaching-workbench-agent-run:fixture' || key.startsWith('teaching-workbench-agent-run:fixture:')) sessionStorage.removeItem(key)
+      if (key === 'teaching-workbench-agent-run:fixture' || key.startsWith('teaching-workbench-agent-run:fixture:') ||
+        key.startsWith('teaching-workbench-agent-question:fixture:') || key.startsWith('teaching-workbench-agent-clarification:fixture:'))
+        sessionStorage.removeItem(key)
     }
   })
   await page.getByRole('link', { name: '助手', exact: true }).click()

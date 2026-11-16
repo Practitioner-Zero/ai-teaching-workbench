@@ -51,6 +51,19 @@ test("离线评测：Agent 异常不会泄露内部错误", async () => {
     assert.equal(body.code, "AGENT_QUERY_FAILED");
     assert.match(body.traceId, /^[0-9a-f-]{36}$/);
     assert.doesNotMatch(body.message, /credential|detail/i);
+    assert.match(body.message, /先核对已有结果/);
+    assert.doesNotMatch(body.message, /已保存|会保留|已保留/);
+  });
+});
+
+test('timeout response asks for reconciliation without promising saved progress', async () => {
+  await withService(async () => async () => { throw Object.assign(new Error('provider timeout'), { name: 'TimeoutError' }); }, async service => {
+    const response = await service.handleChat(request(workspaceA, conversation, crypto.randomUUID(), '查询'), headers());
+    const body = response.body as { code: string; message: string };
+    assert.equal(response.status, 504);
+    assert.equal(body.code, 'AGENT_REQUEST_TIMEOUT');
+    assert.match(body.message, /先核对已有结果/);
+    assert.doesNotMatch(body.message, /provider|已保存|会保留|已保留/);
   });
 });
 
@@ -118,7 +131,7 @@ function persistentRuns(getRun: () => RunClaim | undefined): AgentRunStore {
     resume: async () => { throw new Error('Unexpected resume'); } };
 }
 
-test('Coordination loss marks a persistent run FAILED rather than CANCELLED', async () => {
+test('Coordination loss preserves an uncertain persistent run and blocks blind replay', async () => {
   const payload = request(workspaceA, conversation, crypto.randomUUID(), 'Query');
   const run: RunClaim = { ...payload, ownerToken: crypto.randomUUID(), state: 'RUNNING',
     resultJson: null, claimed: true, leaseUntil: new Date(Date.now() + 30000).toISOString() };
@@ -133,7 +146,19 @@ test('Coordination loss marks a persistent run FAILED rather than CANCELLED', as
   const result = await service.handleChat(payload, headers());
   assert.equal(result.status, 503);
   assert.equal('code' in result.body && result.body.code, 'AGENT_CONTROL_UNAVAILABLE');
-  assert.deepEqual(terminations, ['FAILED']);
+  assert.deepEqual(terminations, []);
+  assert.equal(run.state, 'RUNNING');
+  run.leaseUntil = new Date(Date.now() - 1000).toISOString();
+  const snapshot = await service.handleRun({ workspaceId: payload.workspaceId,
+    conversationId: payload.conversationId, requestId: payload.requestId }, headers());
+  assert.equal(snapshot.status, 200);
+  assert.equal('state' in snapshot.body && snapshot.body.state, 'UNKNOWN');
+  assert.equal('resumable' in snapshot.body && snapshot.body.resumable, false);
+  runs.claim = async () => ({ ...run, claimed: false });
+  const retry = await service.handleChat(payload, headers());
+  assert.equal(retry.status, 409);
+  assert.equal('code' in retry.body && retry.body.code, 'AGENT_RUN_NOT_REPLAYABLE');
+  assert.deepEqual(terminations, []);
   assert.equal(invoked, 1);
 });
 

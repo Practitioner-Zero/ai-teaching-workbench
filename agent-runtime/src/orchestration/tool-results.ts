@@ -34,7 +34,7 @@ const candidateTools = {
 const catalogTools = { CREATE_STUDENT: 'create_student_candidate', UPDATE_STUDENT: 'update_student_candidate',
   CREATE_SUBJECT: 'create_subject_candidate', UPDATE_SUBJECT: 'update_subject_candidate' };
 
-export function extractToolResults(messages: ToolMessage[]) {
+export function extractToolResults(messages: ToolMessage[], answeredQuestionIds: string[] = []) {
   const candidates = new Map<string, AgentCandidate>();
   const clarifications: z.infer<typeof clarificationSchema>[] = [];
   const clarificationIds = new Set<string>();
@@ -47,6 +47,7 @@ export function extractToolResults(messages: ToolMessage[]) {
     if (envelope.data.kind === 'CLARIFICATION') {
       if (message.name !== 'request_clarification') continue;
       const question = clarificationSchema.parse(envelope.data.question);
+      if (answeredQuestionIds.includes(question.questionId)) continue;
       if (!clarificationIds.has(question.questionId)) { clarificationIds.add(question.questionId); clarifications.push(question); }
     } else if (Object.hasOwn(schemas, envelope.data.kind)) {
       const key = envelope.data.kind as keyof typeof schemas;
@@ -61,15 +62,24 @@ export function extractToolResults(messages: ToolMessage[]) {
     }
   }
   if (clarifications.reduce((total, question) => total + question.fields.length, 0) > 48) throw new Error('Too many clarification fields');
+  const merged = mergeClarifications(clarifications);
+  return { candidates: [...candidates.values()], clarification: merged.clarification, questionIds: clarifications.map(question => question.questionId), clarificationBindings: merged.bindings };
+}
+
+/** Combines question fields into one renderable form while preserving original identity. */
+export function mergeClarifications(clarifications: z.infer<typeof clarificationSchema>[]) {
+  const bindings: Array<{ fieldId: string; questionId: string; sourceFieldId: string }> = [];
+  if (!clarifications.length) return { clarification: undefined, bindings };
   const clarification = clarifications.length <= 1 ? clarifications[0] : clarificationSchema.parse({
     questionId: clarifications[0].questionId, title: '把这些安排补完整',
-    fields: clarifications.flatMap((question, index) => question.fields.map((field, fieldIndex) => ({
-      ...field,
-      id: `q${index + 1}_f${fieldIndex + 1}`,
-      group: (field.group ?? question.title).slice(0, 100),
-    }))),
+    fields: clarifications.flatMap((question, index) => question.fields.map((field, fieldIndex) => {
+      const id = 'q' + (index + 1) + '_f' + (fieldIndex + 1);
+      bindings.push({ fieldId: id, questionId: question.questionId, sourceFieldId: field.id });
+      return { ...field, id, group: (field.group ?? question.title).slice(0, 100) };
+    })),
   });
-  return { candidates: [...candidates.values()], clarification };
+  if (clarifications.length === 1) bindings.push(...clarifications[0].fields.map(field => ({ fieldId: field.id, questionId: clarifications[0].questionId, sourceFieldId: field.id })));
+  return { clarification, bindings };
 }
 
 /** Stable within a request, different for distinct commands; no random retry keys. */

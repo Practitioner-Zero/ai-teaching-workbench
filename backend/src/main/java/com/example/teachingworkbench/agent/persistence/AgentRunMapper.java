@@ -32,10 +32,10 @@ public interface AgentRunMapper {
     @Insert("INSERT INTO agent_run (workspace_id, request_id, conversation_id, fingerprint, input_json, owner_token, state, lease_until) VALUES (#{workspaceId}, #{requestId}, #{conversationId}, #{fingerprint}, #{inputJson}, #{ownerToken}, 'RUNNING', #{leaseUntil})")
     void insert(Row row);
 
-    @Update("UPDATE agent_run SET state = #{state}, result_json = #{resultJson}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = #{workspaceId} AND request_id = #{requestId} AND owner_token = #{ownerToken} AND state = 'RUNNING'")
+    @Update("UPDATE agent_run SET state = #{state}, result_json = #{resultJson}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = #{workspaceId} AND request_id = #{requestId} AND owner_token = #{ownerToken} AND state = 'RUNNING' AND lease_until > CURRENT_TIMESTAMP")
     int finish(@Param("workspaceId") UUID workspaceId, @Param("requestId") UUID requestId, @Param("ownerToken") UUID ownerToken, @Param("state") String state, @Param("resultJson") String resultJson);
 
-    @Update("UPDATE agent_run SET checkpoint_json = #{payload}, checkpoint_version = checkpoint_version + 1, lease_until = #{leaseUntil}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = #{workspaceId} AND request_id = #{requestId} AND owner_token = #{ownerToken} AND state = 'RUNNING' AND checkpoint_version = #{version}")
+    @Update("UPDATE agent_run SET checkpoint_json = #{payload}, checkpoint_version = checkpoint_version + 1, lease_until = #{leaseUntil}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = #{workspaceId} AND request_id = #{requestId} AND owner_token = #{ownerToken} AND state = 'RUNNING' AND lease_until > CURRENT_TIMESTAMP AND checkpoint_version = #{version}")
     int checkpoint(@Param("workspaceId") UUID workspaceId, @Param("requestId") UUID requestId,
                    @Param("ownerToken") UUID ownerToken, @Param("version") int version,
                    @Param("payload") String payload, @Param("leaseUntil") OffsetDateTime leaseUntil);
