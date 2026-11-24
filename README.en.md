@@ -8,30 +8,35 @@ Manual controls and the AI assistant are both primary interfaces. The assistant 
 
 > This project is under active development and available for trials. An Android project and component tests are included; this does not imply validation on every device, deployment or model combination.
 
+Start with [local development](#local-development), or jump to [model setup](#model-deployment-and-integration), [Agent queues and tracing](#agent-queues-and-tracing), or [Android trials](#android-and-external-trials).
+
 ## Features
 
 - **Scheduling:** students, subjects, saved groups, one-off and recurring lessons, individual and group classes, conflict checks, rescheduling and cancellation.
 - **Teaching records:** confirm actual duration, attendance and exceptions, including batch confirmation.
 - **Compensation:** daily, weekly and monthly records; configurable base salary, included teaching hours, individual rates and group-size rate tiers.
 - **AI interaction:** streaming responses, new and historical conversations, clarification forms, proposed changes and execution feedback.
-- **Agent harness:** domain routing, role-based handoffs, tool execution graphs, shared call budgets, cancellation, persisted run state and recovery, memory and context management.
+- **Mobile interface:** three switchable themes, a scheduling calendar, date pickers and bottom sheets.
+- **Agent harness:** domain routing, LangGraph role-based handoffs and tool execution, shared call budgets, cancellation, durable checkpoints, memory and context management.
 - **Rule retrieval:** confirmed teacher-provided rules, with optional Ollama embeddings, Milvus, LlamaIndex BM25, RRF fusion and local reranking.
 
 Compensation estimates support personal reconciliation and are not official payslips. The current scope is an individual employed teacher’s workspace, rather than an institution management suite, parent portal or general document knowledge base.
+
+For example, ask the assistant to schedule a lesson for a student missing from the directory. The teacher can select an existing student or request and approve a new entry. Once the backend saves the student ID, the assistant resumes the original scheduling request. A separate confirmation adds the lesson to the calendar.
 
 ## Architecture
 
 ```text
 React mobile UI / Capacitor Android
-  ├─ /api        → Spring Boot → MyBatis-Plus → PostgreSQL
-  └─ /api/agent  → NestJS + Fastify → LangGraph → Models and business tools
-                      ├─ Business API: permissions, memory, run state, confirmed execution
-                      ├─ Redis: optional cross-instance coordination and cancellation
-                      └─ Retrieval: Ollama + Milvus + LlamaIndex BM25
-                                                   → RRF → Local reranker
+  ├─ Business requests  → Spring Boot → MyBatis-Plus → PostgreSQL
+  └─ Assistant requests → NestJS + Fastify
+                           ├─ Direct mode → LangGraph → Models and business API
+                           └─ Queue mode  → BullMQ / Redis → Worker → LangGraph
 ```
 
 LangGraph orchestrates agent execution. LlamaIndex currently provides BM25 lexical retrieval; a TypeScript adapter still accesses Milvus for vector retrieval. Python helper services use FastAPI.
+
+Spring Boot handles authentication, workspace permissions, lessons, compensation and confirmed writes. PostgreSQL stores approvals, run state and checkpoints. The agent identifies replays by `requestId`, and key business writes use idempotency keys, transactions and database uniqueness constraints. Redis optionally coordinates rate limits, session concurrency and cancellation across instances. Production throughput and capacity still require load testing.
 
 | Component | Technologies |
 | --- | --- |
@@ -39,6 +44,7 @@ LangGraph orchestrates agent execution. LlamaIndex currently provides BM25 lexic
 | Android | Capacitor 7 |
 | Business backend | Java 21, Spring Boot 4, MyBatis-Plus, Flyway, PostgreSQL |
 | Agent runtime | Node.js 20, NestJS 11, Fastify, LangGraph, LangChain |
+| Optional queue and tracing | Redis, BullMQ, OpenTelemetry OTLP |
 | Optional retrieval | Ollama, Milvus, LlamaIndex BM25, FastAPI, local reranker |
 
 ## Repository layout
@@ -91,7 +97,7 @@ cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-Flyway updates the connected database schema at startup; check the target before running. Store the token securely and load the same value into both services on subsequent starts.
+Flyway migrates the target database at startup. Back up existing databases and verify the connection before upgrading. V13 adds the nullable `agent_command_candidate.executed_entity_id` column so scheduling can resume with the newly created student. Store the service token securely and load the same value into both services on subsequent starts.
 
 On the original development machine, `.\start-db.ps1` and `.\start-backend.ps1` provide shortcuts from the repository root. They contain machine-specific database, JDK and local configuration paths. Adjust these paths on other machines; the scripts do not install or initialize PostgreSQL.
 
@@ -116,6 +122,26 @@ pnpm --dir frontend dev
 ```
 
 Open <http://localhost:5173>. The development proxy forwards business requests to `18080` and AI requests to `18081`. If service ports change, update `frontend/vite.config.ts` too. LAN access from a phone requires network connectivity to the computer and a firewall rule allowing the frontend port.
+
+On first use, register an account, create a workspace and enter students, subjects and compensation rules. Manual workflows are available once Spring Boot and PostgreSQL are ready. The assistant also needs the Agent runtime and a configured chat model. The Agent's `/health` endpoint checks process availability and `/ready` reports the state of configured Redis and queue dependencies.
+
+## Agent queues and tracing
+
+Use the Agent startup above for single-process development. For queued execution, start Redis, set the following values in `agent-runtime/.env`, then run the Gateway and Worker in separate terminals.
+
+```dotenv
+REDIS_URL=redis://127.0.0.1:16379
+AGENT_QUEUE_ENABLED=true
+```
+
+```powershell
+pnpm --dir agent-runtime start
+pnpm --dir agent-runtime start:worker
+```
+
+Both processes use the same Redis instance, business API URL and service token. Queue jobs carry task identifiers, Workers call the business API with short-lived grants, and PostgreSQL stores recoverable run results. Start Redis, Milvus or the Collector as needed from the [acceptance Compose file](infra/acceptance/compose.yaml), for example with `docker compose -f infra/acceptance/compose.yaml up -d redis`.
+
+To enable tracing, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces` in the Gateway and Worker environments and give each process its own `OTEL_SERVICE_NAME`. See the [local Collector configuration](infra/acceptance/otel-collector.yaml).
 
 ## Model deployment and integration
 
@@ -227,7 +253,7 @@ Retrieval currently operates on confirmed teacher rules within a workspace. A co
 
 Hybrid retrieval requires a working Ollama embedding model, Milvus and the Python BM25 service. Reranking additionally requires locally available reranker weights. Python dependencies are listed in `agent-runtime/scripts/llama_retrieval/requirements.txt` and `reranker/requirements.txt`; use an isolated project `.venv`.
 
-Deploy Milvus separately using the [official Standalone Docker Compose guide](https://milvus.io/docs/install_standalone-docker-compose.md), pin a version, and configure persistence and access controls. This repository does not include a one-command Milvus deployment. The agent uses its REST API on port 19530; do not expose it publicly.
+For local acceptance, use the `milvus` service in the [acceptance Compose file](infra/acceptance/compose.yaml). For a separate deployment, pin a version and configure persistence and access controls. The agent uses the Milvus REST API on port `19530`. Keep this port accessible only on the host or a private network. [Milvus Standalone guide](https://milvus.io/docs/install_standalone-docker-compose.md)
 
 BM25 requires no model weights and searches teacher-rule candidates supplied by its caller. After installing the Python dependencies above, start it from the repository root:
 
@@ -286,11 +312,14 @@ pnpm --dir agent-runtime typecheck
 pnpm --dir agent-runtime test
 pnpm --dir agent-runtime test:retrieval
 pnpm --dir agent-runtime test:context
+pnpm --dir agent-runtime test:harness
 ```
 
 Run `.\mvnw.cmd test` inside `backend/` for backend tests. For the real LlamaIndex cross-language test, install the Python dependencies, set `LLAMA_EVAL_PYTHON` to the absolute path of the virtual environment Python executable, then run `pnpm --dir agent-runtime test:llama-integration`.
 
-Completed checks include real LlamaIndex BM25 and cross-language component tests. **The full live Ollama → Milvus → local reranker chain still needs integration verification.** Failure and recovery tests using test doubles do not establish real retrieval quality or production reliability.
+To run the Worker restart test with real Redis, start the dedicated acceptance instance, set `$env:REDIS_INTEGRATION_URL = 'redis://127.0.0.1:16379'`, then run `pnpm --dir agent-runtime test:queue-integration`.
+
+Completed checks include cross-language tests with real LlamaIndex BM25, independent Worker restart recovery on Redis, and a scheduling integration test using DeepSeek, BullMQ, Spring Boot and PostgreSQL. The scheduling test covered continuation after student creation, duplicate submissions and separate approval for the lesson. The full Ollama → Milvus → local reranker combination, Android device flows and production capacity still require separate acceptance tests.
 
 ## Android and external trials
 
@@ -303,5 +332,7 @@ pnpm android:apk:debug
 ```
 
 A trial build can load an HTTPS application endpoint using the build-time `CAPACITOR_SERVER_URL`. The APK does not include backend, database or model services; these must remain available. Cloudflare temporary tunnels require the host computer to stay online and may change their addresses. Long-term use requires stable HTTPS hosting; set backend `AUTH_COOKIE_SECURE=true` for HTTPS access.
+
+On the original development machine, start the frontend preview, use the root `start-tunnel.ps1` script to obtain a temporary HTTPS endpoint, and run `./build-apk.ps1 -ServerUrl 'https://your-trial-host.example'` with the actual reachable site URL. The script writes a timestamped debug APK to `output/apk/`.
 
 Do not commit databases, cookies, API keys, signing material or real user data. `.gitignore` excludes common local artifacts; Git is not a database backup. See the [user guide in Chinese](docs/user/用户操作手册.md) for product instructions.

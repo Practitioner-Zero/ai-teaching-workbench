@@ -45,7 +45,7 @@ export function extractToolResults(messages: ToolMessage[], answeredQuestionIds:
     const envelope = z.object({ kind: z.string(), candidate: z.unknown().optional(), question: z.unknown().optional() }).safeParse(payload);
     if (!envelope.success) continue;
     if (envelope.data.kind === 'CLARIFICATION') {
-      if (message.name !== 'request_clarification') continue;
+      if (message.name !== 'request_clarification' && message.name !== 'resolve_schedule_student') continue;
       const question = clarificationSchema.parse(envelope.data.question);
       if (answeredQuestionIds.includes(question.questionId)) continue;
       if (!clarificationIds.has(question.questionId)) { clarificationIds.add(question.questionId); clarifications.push(question); }
@@ -63,7 +63,7 @@ export function extractToolResults(messages: ToolMessage[], answeredQuestionIds:
   }
   if (clarifications.reduce((total, question) => total + question.fields.length, 0) > 48) throw new Error('Too many clarification fields');
   const merged = mergeClarifications(clarifications);
-  return { candidates: [...candidates.values()], clarification: merged.clarification, questionIds: clarifications.map(question => question.questionId), clarificationBindings: merged.bindings };
+  return { candidates: [...candidates.values()], clarification: merged.clarification, questions: clarifications, questionIds: clarifications.map(question => question.questionId), clarificationBindings: merged.bindings };
 }
 
 /** Combines question fields into one renderable form while preserving original identity. */

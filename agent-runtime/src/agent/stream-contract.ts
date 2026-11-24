@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { clarificationErrors } from '../../../shared/clarification.js';
 
+export const studentResolutionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('CHOOSE_STUDENT'), name: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ type: z.literal('WAIT_FOR_STUDENT'), candidateId: z.string().uuid(), name: z.string().trim().min(1).max(100) }).strict(),
+]);
+
 export const clarificationInputSchema = z.object({
   title: z.string().trim().min(1).max(100),
   fields: z.array(z.object({
@@ -11,6 +16,7 @@ export const clarificationInputSchema = z.object({
     required: z.boolean(),
     source: z.enum(['students', 'subjects', 'lessonType', 'outcome', 'weekdays', 'suggestions']).optional(),
     allowOther: z.boolean().optional(),
+    studentResolution: studentResolutionSchema.optional(),
     options: z.array(z.object({ value: z.string().trim().min(1).max(120).refine((value) => !value.startsWith('other:') && value !== '__other__'), label: z.string().trim().min(1).max(120) })).max(60).optional(),
   })).min(1).max(48),
 }).superRefine((question, context) => {
@@ -74,7 +80,7 @@ export type UIStreamChunk =
   | { type: 'text-start' | 'text-end'; id: string }
   | { type: 'text-delta'; id: string; delta: string }
   | { type: 'data-result'; data: unknown }
-  | { type: 'data-failure'; data: { code: string; status: number; traceId: string } }
+  | { type: 'data-failure'; data: { code: string; status: number; traceId: string; details?: { fieldErrors: Record<string, string> } } }
   | { type: 'finish'; finishReason: 'stop' }
   | { type: 'error'; errorText: string };
 

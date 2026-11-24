@@ -8,30 +8,35 @@
 
 > 当前为持续开发中的试用项目。已有 Android 工程与多项组件测试，不代表所有设备、部署环境和模型组合均已验证。
 
+从 [本地启动](#本地启动) 搭建开发环境，也可直接查看 [模型部署](#模型部署与接入)、[Agent 队列与追踪](#agent-队列与追踪)和 [Android 试用](#android-与外部试用)。
+
 ## 主要功能
 
 - **日常排课**：学生、科目、常用班组、单次与周期排课、一对一与班课、冲突检查、改课与取消。
 - **授课记录**：确认实际授课时间、人数及异常情况，支持批量确认。
 - **课时与课酬**：按日、周、月查看记录；配置月度底薪、义务课时、一对一费率及班课人数档位，核对预计绩效课酬。
 - **AI 交互**：流式回复、新建与历史会话、缺失信息动态表单、操作候选确认与执行结果反馈。
-- **Agent Harness**：领域路由、角色任务交接、工具调用图、共享调用预算、取消、运行状态持久化与恢复、记忆与上下文管理。
+- **移动端界面**：三套可切换主题，提供排课日历、日期选择器和底部操作面板。
+- **Agent Harness**：领域路由、LangGraph 角色任务交接、工具调用、共享调用预算、取消、持久化检查点、记忆与上下文管理。
 - **规则检索**：保存教师口述并确认的规则；可配置 Ollama 向量化、Milvus、LlamaIndex BM25、RRF 融合与本地重排。
 
 预计课酬用于个人核对，不等同于机构最终工资条。当前业务重点是教师个人工作台，尚非机构管理、家长端或通用文档知识库产品。
+
+例如，请助手给一位目录中没有的学生排课。助手会给出选择项，教师可以选择已有学生，也可以提出新增并确认。新增成功后，助手根据后端保存的学生 ID 继续准备原排课。教师再确认排课，课程才进入课表。
 
 ## 架构
 
 ```text
 React 移动端页面 / Capacitor Android
-  ├─ /api        → Spring Boot → MyBatis-Plus → PostgreSQL
-  └─ /api/agent  → NestJS + Fastify → LangGraph → 模型与业务工具
-                      ├─ 业务 API：权限、记忆、任务状态与确认执行
-                      ├─ Redis：可选的跨实例协调与取消
-                      └─ 规则检索：Ollama + Milvus + LlamaIndex BM25
-                                                   → RRF → 本地重排
+  ├─ 业务请求 → Spring Boot → MyBatis-Plus → PostgreSQL
+  └─ 助手请求 → NestJS + Fastify
+                   ├─ 直接执行 → LangGraph → 模型与业务 API
+                   └─ 队列模式 → BullMQ / Redis → 独立 Worker → LangGraph
 ```
 
 LangGraph 负责 Agent 执行编排；LlamaIndex 当前承担 BM25 词法检索，向量检索仍通过 TypeScript 适配层访问 Milvus。Python 辅助服务采用 FastAPI。
+
+Spring Boot 管理登录、工作区权限、课程、课酬计算与确认执行。PostgreSQL 保存审批、任务状态和检查点。Agent 用 `requestId` 识别重发，关键业务写入使用幂等键、事务和数据库唯一约束。Redis 可启用跨实例限流、会话互斥及取消。生产吞吐量和容量仍待压测。
 
 | 模块 | 技术 |
 | --- | --- |
@@ -39,6 +44,7 @@ LangGraph 负责 Agent 执行编排；LlamaIndex 当前承担 BM25 词法检索�
 | Android | Capacitor 7 |
 | 业务后端 | Java 21、Spring Boot 4、MyBatis-Plus、Flyway、PostgreSQL |
 | Agent Runtime | Node.js 20、NestJS 11、Fastify、LangGraph、LangChain |
+| 可选队列与追踪 | Redis、BullMQ、OpenTelemetry OTLP |
 | 可选检索组件 | Ollama、Milvus、LlamaIndex BM25、FastAPI、本地 reranker |
 
 ## 目录
@@ -91,7 +97,7 @@ cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-启动时 Flyway 会更新所连接数据库的表结构，请先核对连接目标。密钥应安全保存，每次启动时让两个服务加载同一个值。
+Flyway 会在启动时迁移目标数据库，现有数据库升级前请备份并确认连接目标。V13 新增可空的 `agent_command_candidate.executed_entity_id`，供新增学生后的排课续接使用。请安全保存服务令牌，每次启动时让两个服务加载同一个值。
 
 已有开发电脑可直接在仓库根目录执行 `.\start-db.ps1` 和 `.\start-backend.ps1`。这两个脚本绑定原开发机的数据库、JDK 和本地配置路径，克隆到其他电脑后需调整路径，且不会自动安装或初始化数据库。
 
@@ -116,6 +122,26 @@ pnpm --dir frontend dev
 ```
 
 打开 <http://localhost:5173>。开发代理将业务请求转发到 `18080`、AI 请求转发到 `18081`；修改服务端口时需同步调整 `frontend/vite.config.ts`。手机局域网访问需与电脑网络互通，并允许前端端口通过防火墙。
+
+首次使用时注册账号，创建工作台并录入学生、科目与课酬规则。手动业务功能可在 Spring Boot 和 PostgreSQL 就绪后使用。使用助手需启动 Agent 并配置对话模型。Agent 的 `/health` 检查进程是否响应，`/ready` 检查已配置的 Redis 和队列是否就绪。
+
+## Agent 队列与追踪
+
+单进程开发可按上文直接启动 Agent。需要跨进程执行时，先准备 Redis，在 `agent-runtime/.env` 中配置以下变量，并在两个终端分别启动 Gateway 和 Worker。
+
+```dotenv
+REDIS_URL=redis://127.0.0.1:16379
+AGENT_QUEUE_ENABLED=true
+```
+
+```powershell
+pnpm --dir agent-runtime start
+pnpm --dir agent-runtime start:worker
+```
+
+两个进程使用相同的 Redis、业务 API 地址和服务令牌。队列传递任务标识，Worker 通过短期授权调用业务 API，PostgreSQL 保存可恢复的运行结果。可按需启动 [验收用 Compose](infra/acceptance/compose.yaml) 中的 Redis、Milvus 或 Collector，例如 `docker compose -f infra/acceptance/compose.yaml up -d redis`。
+
+启用追踪时，在 Gateway 和 Worker 环境中设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces`，分别用 `OTEL_SERVICE_NAME` 标注进程。参见 [本地 Collector 配置](infra/acceptance/otel-collector.yaml)。
 
 ## 模型部署与接入
 
@@ -227,7 +253,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:18082/rerank' -Method Post -ContentType
 
 启用混合检索需要可用的 Ollama embedding 模型、Milvus 和 Python BM25 服务；启用重排还需要另行准备 reranker 权重。依赖分别见 `agent-runtime/scripts/llama_retrieval/requirements.txt` 与 `reranker/requirements.txt`，建议安装到项目独立 `.venv`。
 
-Milvus 请按[官方 Standalone Docker Compose 指南](https://milvus.io/docs/install_standalone-docker-compose.md)单独部署，选择固定版本并配置持久化和访问控制。当前仓库没有提供 Milvus 一键部署文件；Agent 使用其 19530 端口的 REST API，不应将其开放到公网。
+本地可用 [验收用 Compose](infra/acceptance/compose.yaml) 中的 `milvus` 服务。独立部署时请选择固定版本并配置持久化和访问控制。Agent 通过 REST API 使用 Milvus 的 `19530` 端口，保持该端口在内网或本机可访问。[Milvus Standalone 指南](https://milvus.io/docs/install_standalone-docker-compose.md)
 
 BM25 不需要下载权重，处理的是调用方提供的教师规则候选。完成上面的 Python 依赖安装后，可从仓库根目录启动：
 
@@ -286,11 +312,14 @@ pnpm --dir agent-runtime typecheck
 pnpm --dir agent-runtime test
 pnpm --dir agent-runtime test:retrieval
 pnpm --dir agent-runtime test:context
+pnpm --dir agent-runtime test:harness
 ```
 
 后端测试在 `backend/` 执行 `.\mvnw.cmd test`。真实 LlamaIndex 跨语言测试需先安装 Python 依赖，并设置 `LLAMA_EVAL_PYTHON` 为虚拟环境 Python 的绝对路径，然后执行 `pnpm --dir agent-runtime test:llama-integration`。
 
-已完成的验证包括真实 LlamaIndex BM25 与跨语言组件测试；**完整的 Ollama → Milvus → 本地重排实机链路仍待联调**。测试替身覆盖的失败恢复不等同于真实检索质量或生产可靠性。
+要复跑真实 Redis 的 Worker 恢复测试，先启动专用验收实例，然后在当前终端设定 `$env:REDIS_INTEGRATION_URL = 'redis://127.0.0.1:16379'`，运行 `pnpm --dir agent-runtime test:queue-integration`。
+
+已有真实 LlamaIndex BM25 跨语言测试、Redis 独立 Worker 重启恢复测试，以及 DeepSeek、BullMQ、Spring Boot 和 PostgreSQL 的排课联调。排课联调验证了新增学生后的任务续接、重复提交和排课单独确认。完整的 Ollama → Milvus → 本地重排组合、Android 真机流程和生产容量仍待单独验收。
 
 ## Android 与外部试用
 
@@ -303,5 +332,7 @@ pnpm android:apk:debug
 ```
 
 外部试用包可通过构建时的 `CAPACITOR_SERVER_URL` 加载 HTTPS 应用入口。APK 不包含后端、数据库或模型服务，这些服务仍需持续运行。Cloudflare 临时隧道依赖本机开机联网且地址可能变化；长期使用需要稳定的 HTTPS 部署，HTTPS 环境应设置后端 `AUTH_COOKIE_SECURE=true`。
+
+原开发机可在前端预览服务就绪后，使用仓库根目录下的 `start-tunnel.ps1` 建立临时 HTTPS 入口，再执行 `./build-apk.ps1 -ServerUrl 'https://your-trial-host.example'`，替换为实际可访问的站点根地址。带时间戳的调试 APK 输出到 `output/apk/`。
 
 数据库、Cookie、模型密钥、签名材料和用户真实数据不应提交到 Git。当前 `.gitignore` 已排除常见本地产物；Git 仓库不替代数据库备份。用户使用说明见 [用户操作手册](docs/user/用户操作手册.md)。

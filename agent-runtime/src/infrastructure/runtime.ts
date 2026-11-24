@@ -6,7 +6,7 @@ import { createDomainGuard } from '../models/domain-model.js';
 import { createModelRuntime, modelUsage } from '../models/model-runtime.js';
 import { structuredModel } from '../models/structured-output.js';
 import { compactConversationMemory, memorySummarySchema, MEMORY_SUMMARY_PROMPT } from '../context/memory-compaction.js';
-import { extractToolResults } from '../orchestration/tool-results.js';
+import { candidateKey, extractToolResults } from '../orchestration/tool-results.js';
 import { createHttpRunStore } from './run-store.js';
 import { connectRedisControl } from './redis-control.js';
 import { createOllamaEmbeddings, readEmbeddingConfig } from '../retrieval/ollama-embeddings.js';
@@ -25,6 +25,8 @@ import { messageText } from '../domain/message-text.js';
 import { createLlamaRetriever, readLlamaRetrievalConfig } from '../retrieval/llama-retriever.js';
 import { createTaskGateway, queueConnection } from './task-queue.js';
 import { createDispatchClient } from './worker-dispatch.js';
+import { z } from 'zod';
+import { continueAfterApproval } from '../orchestration/schedule-student.js';
 
 export function createRuntimeOptions(env: NodeJS.ProcessEnv, role: 'gateway' | 'worker' = 'gateway') {
 function required(name: string) { const value = env[name]; if (!value) throw new Error(`Missing environment variable: ${name}`); return value; }
@@ -74,6 +76,15 @@ const serviceOptions: AgentServiceOptions = {
   authorizeWorkspace: async (workspaceId) => { await backendRequest(`/api/workspaces/${workspaceId}/bootstrap`); },
   memoryStore: createAgentMemoryStore(backendRequest),
   runStore: createHttpRunStore(backendRequest, configuration.serviceToken),
+  readCreatedStudent: async (workspaceId, candidateId) => {
+    const receipt = z.object({ id: z.string().uuid(), kind: z.literal('CATALOG'),
+      status: z.enum(['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED']), createdStudentId: z.string().uuid().nullish(),
+    }).parse(await backendRequest(`/api/workspaces/${workspaceId}/agent/candidates/${candidateId}/status`));
+    if (receipt.id !== candidateId) throw new Error('Candidate receipt identity mismatch');
+    if (receipt.status !== 'EXECUTED' || !receipt.createdStudentId) return undefined;
+    const catalog = await loadWorkspaceCatalog(workspaceId);
+    return catalog.students.some(student => student.id === receipt.createdStudentId) ? receipt.createdStudentId : undefined;
+  },
   compactMemory: async (memory, turns, input, traceId, control) => {
     const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(control.signal ? [control.signal] : [])]);
     const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId,
@@ -119,9 +130,17 @@ const serviceOptions: AgentServiceOptions = {
               { role: 'user', content: JSON.stringify(requests) },
             ], { signal })),
             execute: (task, role, persistence) => execute(task, role, persistence),
+            prepareStudent: ({ name, questionId }) => backendRequest(`/api/workspaces/${input.workspaceId}/agent/catalog-mutation-candidates`, {
+              method: 'POST', body: JSON.stringify({ command: { type: 'CREATE_STUDENT', displayName: name },
+                sourceMessage: input.message, idempotencyKey: candidateKey(input.rootRequestId ?? input.requestId, 'schedule-student', questionId) }),
+            }),
           });
         const extracted = extractToolResults(result.messages, input.answeredQuestionIds);
-        let { candidates, clarification } = extracted;
+        const usedStudentCandidates = new Set(input.clarificationAnswers?.flatMap(({ question, values }) =>
+          question.fields.flatMap(field => field.studentResolution?.type === 'WAIT_FOR_STUDENT' && values[field.id] === continueAfterApproval
+            ? [field.studentResolution.candidateId] : [])));
+        const candidates = extracted.candidates.filter(candidate => !usedStudentCandidates.has(candidate.id));
+        let { clarification } = extracted;
         const evidence = extractKnowledgeEvidence(result.messages, input.workspaceId);
         const knowledgeEmpty = result.messages.some(message => message.getType() === 'tool' && message.name === 'get_knowledge_rules')
           && !evidence.failed && evidence.sources.length === 0;
@@ -142,7 +161,7 @@ const serviceOptions: AgentServiceOptions = {
         if (persistedPreparation) {
           clarification = persistedPreparation.clarification ?? clarification;
           clarificationBindings = persistedPreparation.bindings?.length ? persistedPreparation.bindings : clarificationBindings;
-        } else if (!clarification) {
+        } else if (!clarification && !checkpoint?.tasks.some(task => task.graph?.cancelled)) {
           const completeness = await runtime.invoke('schedule_intent', () => domainGuard.scheduleIntent.invoke([
             { role: 'system', content: '你只负责判断教师是否在处理排课，并按每节课列出缺少的字段。不要回答业务，不要猜测任何字段。若不是排课，items必须为空。批量排课要逐节保留。' },
             { role: 'user', content: JSON.stringify({ request: scopedMessage, answers: input.clarificationAnswers, recentContext: memory.recentTurns.slice(-6), preparedCandidates: candidates.map((candidate) => candidate.kind === 'LESSON' ? candidate.preview : undefined).filter(Boolean) }) },

@@ -158,6 +158,7 @@ export type AgentServiceOptions = {
   logEvent?: AgentEventLogger;
   withRequestContext?: <T>(cookie: string | undefined, action: () => Promise<T>) => Promise<T>;
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
+  readCreatedStudent?: (workspaceId: string, candidateId: string) => Promise<string | undefined>;
 };
 export const AGENT_SERVICE_OPTIONS = Symbol("AGENT_SERVICE_OPTIONS");
 

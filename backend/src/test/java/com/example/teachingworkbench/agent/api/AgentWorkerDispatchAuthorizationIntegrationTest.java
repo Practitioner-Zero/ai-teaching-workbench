@@ -136,6 +136,15 @@ class AgentWorkerDispatchAuthorizationIntegrationTest {
         /* The renewed grant must fence every old request, including checkpoint and result writes. */
         String newLease = json.readTree(renewed).path("leaseToken").asText();
         String newGrant = json.readTree(renewed).path("grantToken").asText();
+        UUID candidateId = UUID.randomUUID();
+        mvc.perform(get("/api/workspaces/{workspace}/agent/candidates/{candidate}/status", workspace, candidateId)
+                        .header("X-Agent-Dispatch-Id", dispatchId).header("X-Agent-Dispatch-Grant", newGrant)
+                        .header(SERVICE_HEADER, SERVICE_TOKEN))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AGENT_CANDIDATE_NOT_FOUND"));
+        mvc.perform(post("/api/workspaces/{workspace}/agent/catalog-mutation-candidates/{candidate}/execute", workspace, candidateId)
+                        .header("X-Agent-Dispatch-Id", dispatchId).header("X-Agent-Dispatch-Grant", newGrant)
+                        .header(SERVICE_HEADER, SERVICE_TOKEN).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isForbidden());
         for (String operation : new String[]{"checkpoint", "result"}) {
             mvc.perform(put("/api/workspaces/{workspace}/agent/runs/{request}/{operation}", workspace, requestId, operation)
                             .header("X-Agent-Dispatch-Id", dispatchId).header("X-Agent-Dispatch-Grant", grant)

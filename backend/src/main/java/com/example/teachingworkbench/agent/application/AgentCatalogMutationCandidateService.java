@@ -53,13 +53,13 @@ public class AgentCatalogMutationCandidateService {
                 throw new ApiException(HttpStatus.CONFLICT, "AGENT_CANDIDATE_IDEMPOTENCY_CONFLICT",
                         "同一 AI 请求不能生成不同的目录维护候选，请重新发起请求", Map.of());
             }
-            return new CatalogMutationCandidateView(existing.id(), existing.status(), preview(workspaceId, request.command()), existing.expiresAt());
+            return new CatalogMutationCandidateView(existing.id(), existing.status(), preview(workspaceId, request.command()), existing.expiresAt(), existing.executedEntityId());
         }
         CatalogMutationCandidatePreview preview = preview(workspaceId, request.command());
         OffsetDateTime expiresAt = OffsetDateTime.now().plusMinutes(10);
         UUID id = UUID.randomUUID();
         mapper.insert(new AgentCandidateMapper.CandidateInsert(id, workspaceId, commandType, request.idempotencyKey(), payload, "", expiresAt));
-        return new CatalogMutationCandidateView(id, READY, preview, expiresAt);
+        return new CatalogMutationCandidateView(id, READY, preview, expiresAt, null);
     }
 
     @Transactional
@@ -72,7 +72,7 @@ public class AgentCatalogMutationCandidateService {
         CatalogMutationCommand command = decode(candidate.commandPayload());
         CatalogMutationCandidatePreview preview = preview(workspaceId, command);
         if (EXECUTED.equals(candidate.status())) {
-            return new CatalogMutationCandidateView(candidate.id(), EXECUTED, preview, candidate.expiresAt());
+            return new CatalogMutationCandidateView(candidate.id(), EXECUTED, preview, candidate.expiresAt(), candidate.executedEntityId());
         }
         if (!READY.equals(candidate.status()) || !candidate.expiresAt().isAfter(OffsetDateTime.now())) {
             throw new ApiException(HttpStatus.CONFLICT, "AGENT_CANDIDATE_NOT_EXECUTABLE", "目录维护候选已过期或状态已变化，请重新生成", Map.of());
@@ -80,21 +80,23 @@ public class AgentCatalogMutationCandidateService {
         if (mapper.markExecuting(workspaceId, candidateId) == 0) {
             throw new ApiException(HttpStatus.CONFLICT, "AGENT_CANDIDATE_STATUS_CHANGED", "目录维护候选状态已变化，请刷新后重试", Map.of());
         }
-        executeCommand(workspaceId, command);
-        mapper.markExecuted(workspaceId, candidateId);
-        return new CatalogMutationCandidateView(candidate.id(), EXECUTED, preview, candidate.expiresAt());
+        UUID entityId = executeCommand(workspaceId, command);
+        if (mapper.markCatalogExecuted(workspaceId, candidateId, entityId) != 1) {
+            throw new IllegalStateException("目录维护执行回执保存失败");
+        }
+        return new CatalogMutationCandidateView(candidate.id(), EXECUTED, preview, candidate.expiresAt(), entityId);
     }
 
-    private void executeCommand(UUID workspaceId, CatalogMutationCommand command) {
-        switch (command.type()) {
+    private UUID executeCommand(UUID workspaceId, CatalogMutationCommand command) {
+        return switch (command.type()) {
             case CREATE_STUDENT -> workbenchService.createStudent(workspaceId,
-                    new CreateStudentRequest(command.displayName(), command.disambiguationNote()));
+                    new CreateStudentRequest(command.displayName(), command.disambiguationNote())).id();
             case UPDATE_STUDENT -> workbenchService.updateStudent(workspaceId, command.targetId(),
-                    new UpdateStudentRequest(command.displayName(), command.disambiguationNote(), command.status()));
-            case CREATE_SUBJECT -> workbenchService.createSubject(workspaceId, new CreateSubjectRequest(command.subjectName()));
+                    new UpdateStudentRequest(command.displayName(), command.disambiguationNote(), command.status())).id();
+            case CREATE_SUBJECT -> workbenchService.createSubject(workspaceId, new CreateSubjectRequest(command.subjectName())).id();
             case UPDATE_SUBJECT -> workbenchService.updateSubject(workspaceId, command.targetId(),
-                    new UpdateSubjectRequest(command.subjectName(), command.status()));
-        }
+                    new UpdateSubjectRequest(command.subjectName(), command.status())).id();
+        };
     }
 
     private CatalogMutationCandidatePreview preview(UUID workspaceId, CatalogMutationCommand command) {

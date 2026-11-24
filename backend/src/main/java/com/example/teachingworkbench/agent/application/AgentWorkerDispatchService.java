@@ -205,7 +205,7 @@ public class AgentWorkerDispatchService {
         if ("GET".equals(method)) {
             return path.matches("/api/workspaces/[0-9a-fA-F-]{36}/(bootstrap|compensation-rules|lesson-groups|lessons|dashboard)")
                     || path.matches("/api/workspaces/[0-9a-fA-F-]{36}/salary-months/[0-9]{4}-[0-9]{2}")
-                    || path.matches("/api/workspaces/[0-9a-fA-F-]{36}/agent/knowledge-rules");
+                    || path.matches("/api/workspaces/[0-9a-fA-F-]{36}/agent/(knowledge-rules|candidates/[0-9a-fA-F-]{36}/status)");
         }
         if (("PUT".equals(method) || "DELETE".equals(method))
                 && path.matches("/api/workspaces/[0-9a-fA-F-]{36}/agent/memory/preferences/response-style")) return true;

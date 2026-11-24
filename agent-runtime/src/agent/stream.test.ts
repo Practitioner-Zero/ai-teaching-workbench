@@ -179,3 +179,37 @@ test('SSE emits deltas and final result, preserves partial failure without inter
     assert.ok(!failed.body.includes('"type":"finish"'));
   } finally { await app.close(); }
 });
+
+test('queued clarification rejection preserves its code, status and field errors after the stream starts', async () => {
+  const traceId = crypto.randomUUID();
+  const outcomes = [
+    { status: 409, code: 'AGENT_STUDENT_APPROVAL_REQUIRED', details: undefined },
+    { status: 422, code: 'AGENT_CLARIFICATION_INVALID', details: { fieldErrors: { student: '请选择一个已有学生。' } } },
+  ];
+  const app = await bootstrapNestAgent({ port: 0, host: '127.0.0.1', serviceOptions: {
+    invokeAgent: async () => { throw new Error('Unexpected direct invocation'); },
+    taskGateway: {
+      async submit(_request, _cookie, control) {
+        control.onStart?.();
+        const outcome = outcomes.shift()!;
+        return { status: outcome.status, body: { code: outcome.code, traceId, message: '请核对补充信息。', details: outcome.details } };
+      },
+      async lookup() { return undefined; },
+      async health() { return 'up'; },
+      async close() {},
+    },
+  } });
+  try {
+    const fastify = app.getHttpAdapter().getInstance();
+    for (const expected of [...outcomes]) {
+      const response = await fastify.inject({ method: 'POST', url: '/api/agent/chat/stream', headers: { 'x-requested-with': 'XMLHttpRequest' },
+        payload: { ...input, requestId: crypto.randomUUID(), clarification: { questionId: crypto.randomUUID(), values: { student: 'test' } } },
+      });
+      assert.equal(response.statusCode, 200);
+      const events = response.body.split('\n\n').filter((line: string) => line.startsWith('data: {')).map((line: string) => JSON.parse(line.slice(6)));
+      assert.deepEqual(events.find((event: { type: string }) => event.type === 'data-failure')?.data,
+        { code: expected.code, status: expected.status, traceId, ...(expected.details ? { details: expected.details } : {}) });
+      assert.equal(events.at(-1)?.type, 'error');
+    }
+  } finally { await app.close(); }
+});

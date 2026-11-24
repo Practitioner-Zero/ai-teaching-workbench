@@ -6,6 +6,12 @@ import { type AgentRunStore, type DurableResult, type RunClaim, createHttpRunSto
 import { candidateKey } from '../orchestration/tool-results.js';
 import { compactConversationMemory } from '../context/memory-compaction.js';
 import { createModelRuntime } from '../models/model-runtime.js';
+import { coordinateTeaching } from '../orchestration/teaching-coordinator.js';
+import { extractToolResults } from '../orchestration/tool-results.js';
+import { continueAfterApproval, requireResolvedParticipants, resolveStudent, resolveStudentTool } from '../orchestration/schedule-student.js';
+import { createTeachingGraph } from '../orchestration/teaching-graph.js';
+import { tool } from '@langchain/core/tools';
+import { z } from 'zod';
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
 const conversationId = '22222222-2222-4222-8222-222222222222';
@@ -68,6 +74,105 @@ function fixture() {
   };
   return { store, rows };
 }
+
+test('unknown student waits for durable approval and resumes the same schedule after restart', async () => {
+  const { store } = fixture();
+  const source = '明天下午两点给测试学生排一小时数学一对一，再查一下本月课时';
+  const requests = ['给测试学生排一对一数学', '查本月课时'];
+  const candidateId = crypto.randomUUID();
+  const studentId = crypto.randomUUID();
+  const lessonId = crypto.randomUUID();
+  const subjectId = crypto.randomUUID();
+  const unrelatedId = crypto.randomUUID();
+  const prepared: string[] = [];
+  const invoked: string[] = [];
+  let catalogResolutions = 0;
+  let approved = false;
+  const makeService = () => new AgentService({ runStore: store,
+    readCreatedStudent: async (workspace, candidate) => {
+      assert.equal(workspace, workspaceId);
+      assert.equal(candidate, candidateId);
+      return approved ? studentId : undefined;
+    },
+    invokeAgent: async (request, _memory, _trace, _cookie, control) => {
+      assert.equal(request.message, source);
+      const result = await coordinateTeaching({ requests, signal: new AbortController().signal,
+        persistence: control!.coordinatorPersistence,
+        plan: async () => ({ assignments: [{ requestIndex: 0, role: 'schedule' }, { requestIndex: 1, role: 'summary' }] }),
+        prepareStudent: async (student) => {
+          prepared.push(student.name);
+          return { id: candidateId, status: 'READY_FOR_CONFIRMATION', expiresAt: '2030-01-01T00:00:00Z',
+            preview: { type: 'CREATE_STUDENT', entityLabel: '学生', afterDisplay: student.name, afterStatus: 'ACTIVE' } };
+        },
+        execute: async (task, role, persistence) => {
+          invoked.push(role);
+          const resolve = tool(({ name }) => {
+            catalogResolutions++;
+            return JSON.stringify(resolveStudent(name, []));
+          }, { name: resolveStudentTool, description: 'Fixture student lookup', schema: z.object({ name: z.string() }) });
+          const schedule = tool(({ participants }) => {
+            requireResolvedParticipants(participants, persistence.checkpoint?.resolvedStudentIds ?? []);
+            return JSON.stringify({ kind: 'LESSON_CANDIDATE', candidate: { id: lessonId, status: 'READY_FOR_CONFIRMATION',
+              expiresAt: '2030-01-01T00:00:00Z', preview: { subject: { id: subjectId, name: '数学' }, lessonType: 'ONE_TO_ONE',
+                participants: [{ id: studentId, displayName: '测试学生' }], plannedStartAt: '2029-01-01T14:00:00+08:00', plannedDurationMinutes: 60 } } });
+          }, { name: 'create_lesson_candidate', description: 'Fixture lesson', schema: z.object({ participants: z.array(z.string()) }) });
+          const graph = createTeachingGraph({ invoke: async messages => {
+            if (role === 'summary') return new AIMessage('本月课时查询结果');
+            const last = messages.at(-1);
+            if (!persistence.checkpoint || last?.getType() === 'human') return new AIMessage({ content: '',
+              tool_calls: [{ name: resolve.name, id: persistence.checkpoint ? 'resolve-again' : 'resolve-student', args: { name: '测试学生' } }] });
+            if (last?.name === schedule.name) return new AIMessage('排课已准备，请确认');
+            assert.deepEqual(persistence.checkpoint.resolvedStudentIds, [studentId]);
+            assert.deepEqual(JSON.parse(String(last?.content)), { kind: 'STUDENT_FOUND', studentId });
+            assert.throws(() => requireResolvedParticipants([unrelatedId], persistence.checkpoint!.resolvedStudentIds!));
+            return new AIMessage({ content: '', tool_calls: [{ name: schedule.name, id: 'prepare-lesson', args: { participants: [studentId] } }] });
+          } }, [resolve, schedule], '', persistence);
+          return graph.invoke({ messages: persistence.checkpoint ? [] : [{ role: 'user', content: task }] });
+        },
+      });
+      const extracted = extractToolResults(result.messages, request.answeredQuestionIds);
+      await control!.preparationPersistence?.save({ clarification: extracted.clarification,
+        bindings: extracted.clarificationBindings, questionIds: extracted.questionIds,
+        questionTargets: extracted.questionIds.map(id => ({ taskId: 'task_1', questionId: id })),
+        targetTaskIds: extracted.questionIds.length ? ['task_1'] : [],
+      });
+      return { answer: String(result.messages.at(-1)?.content), clarification: extracted.clarification, candidates: extracted.candidates };
+    },
+  });
+  const initial = await makeService().handleChat(input(source), headers);
+  assert.equal(initial.status, 200);
+  assert.equal((initial.body as AgentChatResponse).clarification?.fields[0].studentResolution?.type, 'CHOOSE_STUDENT');
+  assert.equal((initial.body as AgentChatResponse).candidates?.length, 0);
+  assert.equal((await makeService().handleChat(input('不明确的补充'), headers)).status, 422);
+
+  const askToCreate = await makeService().handleChat(input('新增该学生'), headers);
+  assert.equal(askToCreate.status, 200);
+  const waiting = askToCreate.body as AgentChatResponse;
+  assert.deepEqual(waiting.candidates?.map(candidate => candidate.id), [candidateId]);
+  assert.ok(waiting.clarification);
+  const reply = () => ({ ...input('继续原来的排课'), clarification: {
+    questionId: waiting.clarification!.questionId, values: { student_approval: continueAfterApproval },
+  } });
+  const early = await makeService().handleChat(reply(), headers);
+  assert.equal(early.status, 409);
+  assert.ok('code' in early.body && early.body.code === 'AGENT_STUDENT_APPROVAL_REQUIRED');
+  assert.deepEqual(invoked, ['schedule', 'summary']);
+
+  approved = true;
+  const resume = reply();
+  const completed = await makeService().handleChat(resume, headers);
+  assert.equal(completed.status, 200);
+  assert.deepEqual(await makeService().handleChat(resume, headers).then(result => result.body), JSON.parse(JSON.stringify(completed.body)));
+  const result = completed.body as AgentChatResponse;
+  const lesson = result.candidates?.find(candidate => candidate.kind === 'LESSON');
+  assert.deepEqual(lesson?.preview.participants.map(participant => participant.id), [studentId]);
+  assert.equal(lesson?.status, 'READY_FOR_CONFIRMATION');
+  assert.match(result.answer, /本月课时查询结果/);
+  assert.equal(result.clarification, undefined);
+  assert.deepEqual(prepared, ['测试学生']);
+  assert.deepEqual(invoked, ['schedule', 'summary', 'schedule']);
+  assert.equal(catalogResolutions, 1);
+});
 
 test('durable replay survives a runtime restart without another model invocation', async () => {
   const { store } = fixture(); let calls = 0;

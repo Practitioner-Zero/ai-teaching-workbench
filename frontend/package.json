@@ -23,12 +23,17 @@
     "@capacitor/core": "^7.6.8",
     "@radix-ui/react-popover": "1.3.1",
     "@radix-ui/react-select": "2.4.1",
+    "@radix-ui/themes": "3.2.1",
     "@tanstack/react-query": "5.101.4",
     "ai": "6.0.311",
+    "lucide-react": "^1.74.0",
+    "motion": "^14.14.0",
     "react": "19.2.8",
     "react-day-picker": "10.0.2",
     "react-dom": "19.2.8",
-    "react-router-dom": "7.18.2"
+    "react-router-dom": "7.18.2",
+    "sonner": "2.0.8",
+    "vaul": "1.1.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.6.8",

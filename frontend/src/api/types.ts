@@ -344,6 +344,7 @@ export interface AgentClarification {
     required: boolean
     source?: 'students' | 'subjects' | 'lessonType' | 'outcome' | 'weekdays' | 'suggestions'
     allowOther?: boolean
+    studentResolution?: { type: 'CHOOSE_STUDENT'; name: string } | { type: 'WAIT_FOR_STUDENT'; candidateId: string; name: string }
     options?: Array<{ value: string; label: string }>
   }>
 }
@@ -442,6 +443,7 @@ export interface AgentCatalogMutationCandidate {
     afterStatus: string
   }
   expiresAt: string
+  executedEntityId?: string | null
 }
 
 export interface KnowledgeRule {
