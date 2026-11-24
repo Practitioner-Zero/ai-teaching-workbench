@@ -11,6 +11,7 @@ import { canResumeCoordinator } from '../orchestration/teaching-coordinator.js';
 import { continueClarification } from '../orchestration/clarification-continuation.js';
 import { graphMessages } from '../orchestration/teaching-coordinator.js';
 import { extractToolResults } from '../orchestration/tool-results.js';
+import { chooseCancel, chooseCreate } from '../orchestration/schedule-student.js';
 import { parseDurableResult, executionCheckpointSchema, type ExecutionCheckpoint, type PendingQuestion, type RunClaim } from '../infrastructure/run-store.js';
 
 import { agentRequestSchema, AGENT_SERVICE_OPTIONS, type AgentServiceOptions, type AgentServiceResult, type AgentChatResponse, type AgentMemoryContext, type AgentMemoryStore, type AgentEventLogger, type AgentRunSnapshot, type AgentChatRequest, type AgentInvocationRequest } from './agent.contracts.js';
@@ -221,7 +222,19 @@ export class AgentService implements OnModuleDestroy {
       return { status: 503, body: { code: 'AGENT_RECOVERY_UNAVAILABLE', message: '暂时无法找回上次补充的信息，请稍后再试。', traceId } };
     }
     if (pending && pending.expiresAt <= Date.now()) pending = undefined;
-    const reply = parsed.data.clarification;
+    let reply = parsed.data.clarification;
+    if (!restored && !reply && pending?.question.fields.some(field => field.studentResolution)) {
+      const [field] = pending.question.fields;
+      const resolution = field.studentResolution;
+      const message = input.message.replace(/[。！!\s]+$/u, '');
+      if (pending.question.fields.length === 1 && resolution?.type === 'CHOOSE_STUDENT' &&
+          ['新增该学生', '新增这个学生', '帮我新增该学生', `新增${resolution.name}`, `帮我新增${resolution.name}这个学生`].includes(message)) {
+        reply = { questionId: pending.question.questionId, values: { [field.id]: chooseCreate } };
+      } else {
+        if (claim?.claimed) await inContext(() => this.options.runStore!.fail(input, claim!.ownerToken)).catch(() => undefined);
+        return { status: 422, body: { code: 'AGENT_STUDENT_ACTION_REQUIRED', message: '请先用上面的卡片确认学生，原排课信息已保留。', traceId } };
+      }
+    }
     if (!restored && reply && (!pending || pending.question.questionId !== reply.questionId)) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       return { status: 409, body: { code: 'AGENT_CLARIFICATION_EXPIRED', message: '这个补充问题已过期，请重新发起需求。', traceId } };
@@ -235,9 +248,29 @@ export class AgentService implements OnModuleDestroy {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       return { status: 409, body: { code: 'AGENT_CLARIFICATION_LIMIT', message: '这项需求已补充多次，请拆成较小的安排后重新发送。', traceId } };
     }
+    const createdStudents = new Map<string, string>();
+    if (!restored && reply && pending) {
+      try {
+        for (const field of pending.question.fields) {
+          const action = field.studentResolution;
+          if (action?.type !== 'WAIT_FOR_STUDENT' || reply.values[field.id] === chooseCancel || createdStudents.has(action.candidateId)) continue;
+          const studentId = await inContext(async () => this.options.readCreatedStudent?.(input.workspaceId, action.candidateId));
+          if (!studentId) {
+            if (claim?.claimed) await inContext(() => this.options.runStore!.fail(input, claim!.ownerToken)).catch(() => undefined);
+            return { status: 409, body: { code: 'AGENT_STUDENT_APPROVAL_REQUIRED', message: '请先确认上面的新增学生操作。学生可用后，就能继续原排课。', traceId } };
+          }
+          createdStudents.set(action.candidateId, studentId);
+        }
+      } catch (error) {
+        if (claim?.claimed) await inContext(() => this.options.runStore!.fail(input, claim!.ownerToken)).catch(() => undefined);
+        const status = getHttpStatus(error);
+        return { status: status === 401 || status === 403 ? status : 503, body: { code: status === 401 ? 'UNAUTHENTICATED'
+          : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'AGENT_STUDENT_RECEIPT_UNAVAILABLE', message: '暂时无法核对学生新增结果，请稍后继续排课。', traceId } };
+      }
+    }
     let continuation: ReturnType<typeof continueClarification> | undefined;
     try {
-      continuation = !restored && reply && pending?.continuation ? continueClarification(pending.continuation, reply.values) : undefined;
+      continuation = !restored && reply && pending?.continuation ? continueClarification(pending.continuation, reply.values, createdStudents) : undefined;
     } catch (error) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       const code = getErrorCode(error) === 'AGENT_CLARIFICATION_INVALID' ? 'AGENT_CLARIFICATION_INVALID' : 'AGENT_CHECKPOINT_UNAVAILABLE';

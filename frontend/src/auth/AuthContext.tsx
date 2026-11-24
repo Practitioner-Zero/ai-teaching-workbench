@@ -1,5 +1,7 @@
-import { createContext, useContext, useEffect, useState, type ReactNode, type FormEvent } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, TextField } from '@radix-ui/themes'
+import { ShieldCheck } from 'lucide-react'
 import { authApi, setUnauthorizedHandler } from '../api/client'
 import { ApiRequestError } from '../api/client'
 import { getRequestError } from '../api/errors'
@@ -41,12 +43,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 function LoginPage({ onLogin, onRegister, error }: { onLogin: (v: AuthCredentials) => Promise<void>; onRegister: (v: AuthCredentials) => Promise<void>; error?: unknown }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login'); const [username, setUsername] = useState(''); const [password, setPassword] = useState(''); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [passwordVisible, setPasswordVisible] = useState(false)
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({})
+  const [passwordVisible, setPasswordVisible] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
   async function submit(event: FormEvent) {
-    event.preventDefault(); setMessage('')
+    event.preventDefault(); setMessage(''); setFieldErrors({})
     const normalizedUsername = username.trim()
-    if (normalizedUsername.length < 3) { setMessage('用户名至少需要 3 个字符。'); return }
-    if (password.length < 8) { setMessage('密码至少需要 8 个字符。'); return }
+    const nextErrors = {
+      ...(normalizedUsername.length < 3 ? { username: '用户名至少需要 3 个字符。' } : {}),
+      ...(password.length < 8 ? { password: '密码至少需要 8 个字符。' } : {}),
+    }
+    if (nextErrors.username || nextErrors.password) {
+      setFieldErrors(nextErrors)
+      requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus())
+      return
+    }
     setBusy(true)
     try { await (mode === 'login' ? onLogin({ username: normalizedUsername, password }) : onRegister({ username: normalizedUsername, password })) }
     catch (requestError) { setMessage(authErrorMessage(requestError)) }
@@ -60,20 +76,57 @@ function LoginPage({ onLogin, onRegister, error }: { onLogin: (v: AuthCredential
       <section className="auth-card">
         <header className="auth-brand">
           <span className="auth-mark" aria-hidden="true"><i /><i /><i /></span>
-          <div><span className="entry-kicker">TEACHER LEDGER</span><span className="auth-brand-name">教时账本</span></div>
+          <div><span className="auth-brand-name">教时账本</span><span className="entry-kicker">个人教学工作台</span></div>
         </header>
         <div className="auth-intro">
-          <span className="auth-status"><i /> 个人教学工作台</span>
+          <span className="auth-status"><i /> 排课与课酬，一处记录</span>
           <h1>{isLogin ? '今天的课，清楚记下。' : '从这份清楚开始。'}</h1>
           <p>{isLogin ? '排课、课时与每月课酬，集中在一个只属于你的工作台。' : '创建账号后，建立自己的课程、学生和课酬记录。'}</p>
         </div>
-        <form onSubmit={submit} noValidate>
-          <label className="auth-field"><span>账号名称</span><input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" placeholder="输入用户名" minLength={3} maxLength={100} required /></label>
-          <label className="auth-field"><span>登录密码</span><span className="auth-password-wrap"><input type={passwordVisible ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} autoComplete={isLogin ? 'current-password' : 'new-password'} placeholder="输入密码" minLength={8} maxLength={100} required /><button type="button" className="password-toggle" aria-label={passwordVisible ? '隐藏密码' : '显示密码'} onClick={() => setPasswordVisible(!passwordVisible)}>{passwordVisible ? '隐藏' : '显示'}</button></span>{!isLogin && <small>至少 8 个字符</small>}</label>
+        <form ref={form} onSubmit={submit} noValidate>
+          <label className={fieldErrors.username ? 'auth-field has-error' : 'auth-field'}>
+            <span className="auth-field-label">账号名称</span>
+            <TextField.Root
+              className="auth-text-field"
+              value={username}
+              onChange={event => { setUsername(event.target.value); setFieldErrors(current => ({ ...current, username: undefined })) }}
+              autoComplete="username"
+              placeholder="请输入账号名称"
+              minLength={3}
+              maxLength={100}
+              required
+              aria-invalid={Boolean(fieldErrors.username)}
+              aria-describedby={fieldErrors.username ? 'auth-username-error' : undefined}
+            />
+            {fieldErrors.username && <small className="auth-field-error" id="auth-username-error" role="alert">{fieldErrors.username}</small>}
+          </label>
+          <label className={fieldErrors.password ? 'auth-field has-error' : 'auth-field'}>
+            <span className="auth-field-label">登录密码</span>
+            <span className="auth-password-wrap">
+              <TextField.Root
+                className="auth-text-field"
+                type={passwordVisible ? 'text' : 'password'}
+                value={password}
+                onChange={event => { setPassword(event.target.value); setFieldErrors(current => ({ ...current, password: undefined })) }}
+                autoComplete={isLogin ? 'current-password' : 'new-password'}
+                placeholder="请输入登录密码"
+                minLength={8}
+                maxLength={100}
+                required
+                aria-invalid={Boolean(fieldErrors.password)}
+                aria-describedby={fieldErrors.password ? 'auth-password-error' : undefined}
+              />
+              <button type="button" className="password-toggle" aria-label={passwordVisible ? '隐藏密码' : '显示密码'} onClick={() => setPasswordVisible(!passwordVisible)}>{passwordVisible ? '隐藏' : '显示'}</button>
+            </span>
+            {fieldErrors.password
+              ? <small className="auth-field-error" id="auth-password-error" role="alert">{fieldErrors.password}</small>
+              : <small className="auth-field-hint">{isLogin ? '请输入至少 8 个字符' : '密码至少需要 8 个字符'}</small>}
+          </label>
           {(message || error !== undefined) && <div className="inline-error" role="alert">{message || authErrorMessage(error)}</div>}
-          <button className="primary-button auth-submit" disabled={busy}>{busy ? '正在进入…' : isLogin ? '进入工作台' : '创建并进入工作台'}<span aria-hidden="true">→</span></button>
+          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在进入…' : isLogin ? '进入工作台' : '创建并进入工作台'}<span aria-hidden="true">→</span></Button>
         </form>
-        <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>
+        <p className="auth-privacy"><ShieldCheck size={14} aria-hidden="true" />课程与课酬记录只在你的工作区中可见</p>
+        <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setFieldErrors({}); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>
       </section>
     </main>
   )

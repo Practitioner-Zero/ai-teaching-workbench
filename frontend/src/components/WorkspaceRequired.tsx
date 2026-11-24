@@ -131,7 +131,7 @@ export function WorkspaceRequired() {
   return (
     <section className="workspace-entry">
       <div className="entry-intro">
-        <span className="entry-kicker">TEACHER LEDGER</span>
+        <span className="entry-kicker">个人教学工作台</span>
         <h1>先把你的教学规则<br />装进工作台</h1>
         <p>创建后即可人工排课、确认到课，并按同一套规则自动累计义务课时与绩效课酬。</p>
       </div>

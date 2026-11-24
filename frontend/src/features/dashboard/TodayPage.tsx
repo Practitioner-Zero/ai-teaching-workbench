@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import { motion, useReducedMotion } from 'motion/react'
+import { Check, Pencil } from 'lucide-react'
 import { dashboardApi, lessonApi, workspaceApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
@@ -24,6 +26,7 @@ export function TodayPage() {
 
 function TodayContent({ workspaceId }: { workspaceId: string }) {
   const now = useNow()
+  const reduceMotion = useReducedMotion()
   const [createOpen, setCreateOpen] = useState(false)
   const [createDate, setCreateDate] = useState<string>()
   const [createTemplate, setCreateTemplate] = useState<LessonView>()
@@ -81,18 +84,19 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
         <div className="avatar" aria-hidden="true">师</div>
       </section>
       <section className="daily-actions" aria-label="日常操作">
-        <button className="primary-button" type="button" onClick={() => openCreateLesson(date)}>＋ 排一节课</button>
-        <button className="secondary-button" type="button" disabled={followUpQuery.isPending || followUpQuery.isError} onClick={() => { if (overdueLessons[0]) { setRecordHint(''); setConfirmingLesson(overdueLessons[0]) } else setRecordHint('近 7 天没有已结束、待记录的课程。更早的课程可以到日历查看。') }}>{followUpQuery.isPending ? '正在读取课程…' : '记录上课'}</button>
+        <button className="primary-button" type="button" onClick={() => openCreateLesson(date)}><Pencil size={17} strokeWidth={2} />排一节课</button>
+        <button className="secondary-button" type="button" disabled={followUpQuery.isPending || followUpQuery.isError} onClick={() => { if (overdueLessons[0]) { setRecordHint(''); setConfirmingLesson(overdueLessons[0]) } else setRecordHint('近 7 天没有已结束、待记录的课程。更早的课程可以到日历查看。') }}>{followUpQuery.isPending ? '正在读取课程…' : <><Check size={18} strokeWidth={2.2} />记录上课</>}</button>
       </section>
       {recordHint && <p className="queue-note" role="status">{recordHint} <Link to="/calendar">查看日历</Link></p>}
       {createdLesson && createdLessonDate && <section className="saved-lesson-notice" role="status"><div><b>排课已保存</b><p>{formatDateHeading(createdLessonDate)} · {new Intl.DateTimeFormat('zh-CN', { timeZone: dashboard.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(createdLesson.plannedStartAt))} · {createdLesson.subject.name}</p></div><div className="saved-lesson-actions"><button className="primary-button" type="button" onClick={() => openCreateLesson(createdLessonDate, createdLesson)}>继续排下一节</button><Link to={`/calendar?date=${createdLessonDate}&view=day`}>查看安排 →</Link></div></section>}
-      <section className="obligation-card">
+      <motion.section className="obligation-card" initial={reduceMotion ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}>
+        <img className="obligation-sculpt" src="/assets/sculpt/book.png" alt="" aria-hidden="true" loading="lazy" />
         <div className="decor-mark" aria-hidden="true">✦</div>
         <p>{month.month} 义务课时</p>
         <strong>{formatCompactMinutes(month.obligationMinutes)} <small>/ {formatCompactMinutes(month.obligationTargetMinutes)}</small></strong>
         <div className="progress-track"><i style={{ width: `${obligationPercent}%` }} /></div>
         <div className="card-foot"><span>剩余 {formatCompactMinutes(month.remainingObligationMinutes)}</span><span className="warning">{followUpQuery.isPending ? '正在读取待记录课程…' : followUpQuery.isError ? '待记录课程读取失败' : `近 7 天待记录 ${overdueLessons.length} 节`}</span></div>
-      </section>
+      </motion.section>
       <section className="today-metrics">
         <div><span>计划课程</span><b>{dashboard.todaySummary.plannedLessonCount} 节</b></div>
         <div><span>实际授课</span><b>{formatCompactMinutes(dashboard.todaySummary.actualTeachingMinutes)}</b></div>

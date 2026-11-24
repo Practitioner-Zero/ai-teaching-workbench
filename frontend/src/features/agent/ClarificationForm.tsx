@@ -18,6 +18,7 @@ export function ClarificationForm({ question, disabled, rejected, draftKey, acce
   const [values, setValues] = useState<Record<string, string>>(() => storage ? readClarificationDraft(storage, draftKey, question)?.values ?? {} : {})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [otherFields, setOtherFields] = useState<Record<string, boolean>>(() => storage ? readClarificationDraft(storage, draftKey, question)?.otherFields ?? {} : {})
+  const approvalFields = question.fields.filter(field => field.studentResolution?.type === 'WAIT_FOR_STUDENT')
   useEffect(() => {
     if (!storage) return
     if (accepted) clearClarificationDraft(storage, draftKey)
@@ -32,14 +33,16 @@ export function ClarificationForm({ question, disabled, rejected, draftKey, acce
   return <form className="agent-clarification" noValidate onSubmit={(event) => {
     event.preventDefault()
     if (disabled) return
-    const invalid = clarificationErrors(question, values)
+    const reply = { ...Object.fromEntries(approvalFields.map(field => [field.id, 'CONTINUE'])), ...values }
+    const invalid = clarificationErrors(question, reply)
     setErrors(invalid)
-    if (!Object.keys(invalid).length) onReply(values)
+    if (!Object.keys(invalid).length) onReply(reply)
   }}>
     <h3>{question.title}</h3><p>{accepted ? '这次补充已经收到，接着处理原来的安排。' : '点一点、补一补，接着帮你办，不用从头再说。'}</p>
     <fieldset disabled={disabled}>
       {question.fields.map((field, index) => {
-        const value = values[field.id] ?? ''
+        if (question.fields.length === 1 && field.studentResolution?.type === 'WAIT_FOR_STUDENT') return null
+        const value = values[field.id] ?? (field.studentResolution?.type === 'WAIT_FOR_STUDENT' ? 'CONTINUE' : '')
         const choices = field.type === 'multiselect' ? selectedValues(value) ?? [] : []
         const hasOther = otherFields[field.id] ?? false
         const error = errors[field.id] ?? (rejected?.includes(field.id) ? '这项还需要核对一下，调整后再试试。' : undefined)
@@ -69,7 +72,10 @@ export function ClarificationForm({ question, disabled, rejected, draftKey, acce
           </div>
         </div>
       })}
-      <button className="primary-button" type="submit">补充并继续</button>
+      {approvalFields.length > 0 && <p>确认对应的新增学生卡片后，就能接着排课。</p>}
+      <button className="primary-button" type="submit">{approvalFields.length === question.fields.length ? '继续排课' : '补充并继续'}</button>
+      {question.fields.length === 1 && approvalFields.length === 1 && !accepted && <button className="text-button" type="button"
+        onClick={() => onReply({ [approvalFields[0].id]: 'CANCEL' })}>取消这项排课</button>}
     </fieldset>
   </form>
 }

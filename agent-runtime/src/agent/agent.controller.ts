@@ -67,7 +67,8 @@ export class AgentController {
         await write({ type: 'data-result', data: result.body });
         await write({ type: 'finish', finishReason: 'stop' });
       } else {
-        await write({ type: 'data-failure', data: { code: result.body.code, status: result.status, traceId: result.body.traceId } });
+        await write({ type: 'data-failure', data: { code: result.body.code, status: result.status, traceId: result.body.traceId,
+          details: result.body.code === 'AGENT_CLARIFICATION_INVALID' ? result.body.details : undefined } });
         await write({ type: 'error', errorText: result.body.message });
       }
       output.end('data: [DONE]\n\n');

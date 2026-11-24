@@ -6,7 +6,7 @@ import java.util.UUID;
 
 @Mapper
 public interface AgentApprovalMapper {
-    @Select("SELECT id, workspace_id, command_type, status, idempotency_key, command_payload, preview_payload, expires_at FROM agent_command_candidate WHERE workspace_id = #{workspaceId} AND id = #{candidateId} FOR UPDATE")
+    @Select("SELECT id, workspace_id, command_type, status, idempotency_key, command_payload, preview_payload, expires_at, executed_entity_id FROM agent_command_candidate WHERE workspace_id = #{workspaceId} AND id = #{candidateId} FOR UPDATE")
     AgentCandidateMapper.CandidateRow lock(@Param("workspaceId") UUID workspaceId, @Param("candidateId") UUID candidateId);
     @Select("SELECT workspace_id, candidate_id, approved_by, command_digest, expires_at FROM agent_candidate_approval WHERE workspace_id = #{workspaceId} AND candidate_id = #{candidateId}")
     Approval find(@Param("workspaceId") UUID workspaceId, @Param("candidateId") UUID candidateId);

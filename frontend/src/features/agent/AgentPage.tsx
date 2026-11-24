@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import * as Popover from '@radix-ui/react-popover'
+import { History, Plus, X } from 'lucide-react'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 import { AgentConversation } from './AgentConversation'
@@ -41,21 +43,36 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
     try { sessionStorage.setItem('teaching-workbench-agent-conversation:' + workspaceId, id) } catch { /* Current page remains usable. */ }
   }
   return <div className="agent-workspace">
-    <nav className="agent-conversation-toolbar" aria-label="对话管理">
-      <button type="button" className="secondary-button" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}>＋ 新对话</button>
-      <button type="button" className="secondary-button" disabled={locked} aria-expanded={showHistory} aria-controls="agent-history-list" onClick={() => setShowHistory(!showHistory)}>历史对话</button>
-    </nav>
+    <header className="agent-chat-header">
+      <div className="agent-chat-title">
+        <h1>AI 助手</h1>
+        <p>排课、课时与课酬</p>
+      </div>
+      <nav className="agent-conversation-toolbar" aria-label="对话管理">
+        <button type="button" className="agent-chat-action" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}><Plus size={16} aria-hidden="true" /><span>新对话</span></button>
+        <Popover.Root open={showHistory} onOpenChange={(next) => { if (!locked) setShowHistory(next) }}>
+          <Popover.Trigger asChild>
+            <button type="button" className="agent-chat-action" disabled={locked}><History size={16} aria-hidden="true" /><span>记录</span></button>
+          </Popover.Trigger>
+          <Popover.Content className="agent-history-popover" align="end" sideOffset={8} collisionPadding={12} aria-label="历史对话">
+            <header className="agent-history-popover-heading">
+              <div><span>历史</span><h2>接着上次聊</h2></div>
+              <Popover.Close className="agent-popover-close" aria-label="关闭历史对话"><X size={16} aria-hidden="true" /></Popover.Close>
+            </header>
+            <div id="agent-history-list" className="agent-history-list">
+              {list.isPending && <p role="status">正在找回之前的对话…</p>}
+              {list.isError && <p role="alert">暂时没能打开历史对话。<button className="text-button" onClick={() => void list.refetch()}>再试一次</button></p>}
+              {list.isSuccess && !list.data.pages[0].items.length && <p>还没有聊过的记录。发出第一条消息后，会留在这里。</p>}
+              {list.data?.pages.flatMap(page => page.items).map(item => <button type="button" key={item.conversationId} aria-current={item.conversationId === conversationId ? 'true' : undefined} onClick={() => select(item.conversationId)}>
+                <span>{item.title}</span><small>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</small>
+              </button>)}
+              {list.hasNextPage && <button className="text-button" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>更早的对话</button>}
+            </div>
+          </Popover.Content>
+        </Popover.Root>
+      </nav>
+    </header>
     {locked && <p className="agent-history-note">这条需求还在处理，结束或停止后就能切换对话。</p>}
-    {showHistory && <section id="agent-history-list" className="agent-history-list" aria-label="历史对话">
-      <h2>接着上次聊</h2>
-      {list.isPending && <p role="status">正在找回之前的对话…</p>}
-      {list.isError && <p role="alert">暂时没能打开历史对话。<button className="text-button" onClick={() => void list.refetch()}>再试一次</button></p>}
-      {list.isSuccess && !list.data.pages[0].items.length && <p>还没有聊过的记录，发出第一条消息就会留在这里。</p>}
-      {list.data?.pages.flatMap(page => page.items).map(item => <button type="button" key={item.conversationId} aria-current={item.conversationId === conversationId ? 'true' : undefined} onClick={() => select(item.conversationId)}>
-        <span>{item.title}</span><small>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</small>
-      </button>)}
-      {list.hasNextPage && <button className="text-button" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>更早的对话</button>}
-    </section>}
     {!fresh && history.isPending ? <p role="status">正在打开对话…</p> : !fresh && history.isError && !history.data ? <div role="alert">暂时没能找回这段对话，已有记录没有被清除。<button className="text-button" onClick={() => void history.refetch()}>重新打开</button></div> :
       <AgentConversation key={conversationId} workspaceId={workspaceId} conversationId={conversationId}
         history={turns}

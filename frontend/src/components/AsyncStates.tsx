@@ -5,11 +5,12 @@ interface StateProps {
   description: string
   action?: ReactNode
   traceId?: string
+  variant?: 'empty' | 'error'
 }
 
-function StatePanel({ title, description, action, traceId }: StateProps) {
+function StatePanel({ title, description, action, traceId, variant = 'empty' }: StateProps) {
   return (
-    <section className="async-state" aria-live="polite">
+    <section className={`async-state async-state-${variant}`} aria-live="polite">
       <h2>{title}</h2>
       <p>{description}</p>
       {traceId && <p className="trace-id">追踪编号：{traceId}</p>}
@@ -33,7 +34,7 @@ export function EmptyState({
   description = '完成第一项业务操作后，相关内容会出现在这里。',
   action,
 }: Partial<StateProps>) {
-  return <StatePanel title={title} description={description} action={action} />
+  return <StatePanel title={title} description={description} action={action} variant="empty" />
 }
 
 export function ErrorState({
@@ -50,6 +51,7 @@ export function ErrorState({
       title="暂时无法读取数据"
       description={message}
       traceId={traceId}
+      variant="error"
       action={onRetry ? <button type="button" onClick={onRetry}>重新加载</button> : undefined}
     />
   )
