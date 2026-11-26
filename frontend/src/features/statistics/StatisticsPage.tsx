@@ -1,6 +1,6 @@
 import { ValueSelect, DateTimeControl } from "../../components/ThemedControls"
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Clock3, Download } from 'lucide-react'
 import { SegmentedControl } from '@radix-ui/themes'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -106,7 +106,7 @@ function StatisticsContent({ workspaceId }: { workspaceId: string }) {
         <>
           {searchParams.get('lesson') && !salaryQuery.data.details.some((item) => item.lesson.id === searchParams.get('lesson')) && <p className="result-warning" role="status">该月份未返回这节课的明细。请核对月份或重新加载，尚不能确认该记录的台账结果。</p>}
           <StatisticsBody data={salaryQuery.data} lessons={lessonsQuery.data ?? []} period={period} bounds={bounds} timezone={bootstrapQuery.data.workspace.timezone} filters={{ studentId, subjectId, lessonType, headcount }} onConfirmBaseSalary={() => setConfirmingSalary(true)} onAdjustPerformancePay={setAdjustingDetail} onAdjustWorkHour={setAdjustingWorkHour} />
-          {period === 'month' && <div className="statistics-export-bar"><span>导出已确认台账，方便核对工资单</span><button className="secondary-button compact" type="button" onClick={() => downloadLedgerCsv(salaryQuery.data!, bootstrapQuery.data.workspace.timezone)}>导出 {month} 台账</button></div>}
+          {period === 'month' && <div className="statistics-export-bar"><span>导出已确认台账，方便核对工资单</span><button className="secondary-button compact" type="button" onClick={() => downloadLedgerCsv(salaryQuery.data!, bootstrapQuery.data.workspace.timezone)}><Download size={14} aria-hidden="true" />导出 {month} 台账</button></div>}
           <ConfirmBaseSalarySheet workspaceId={workspaceId} data={confirmingSalary ? salaryQuery.data : undefined} onClose={() => setConfirmingSalary(false)} />
           <AdjustPerformancePaySheet workspaceId={workspaceId} monthVersion={salaryQuery.data.summary.version} detail={adjustingDetail} onClose={() => setAdjustingDetail(undefined)} />
           <AdjustWorkHourSheet workspaceId={workspaceId} monthVersion={salaryQuery.data.summary.version} detail={adjustingWorkHour} onClose={() => setAdjustingWorkHour(undefined)} />
@@ -186,12 +186,19 @@ function StatisticsBody({ data, lessons, period, bounds, timezone, filters, onCo
   const periodLessons = lessons.filter((lesson) => filterLesson(lesson))
   const periodDetails = data.details.filter((item) => filterLesson(item.lesson) && (!bounds || (dateKeyFromInstant(item.lesson.plannedStartAt, timezone) >= bounds.fromDate && dateKeyFromInstant(item.lesson.plannedStartAt, timezone) < bounds.toDate)))
   const isFullMonth = period === 'month' && !filters.studentId && !filters.subjectId && !filters.lessonType && !filters.headcount
-  return <><PeriodOverview lessons={periodLessons} details={periodDetails} period={period} />{isFullMonth ? <SalaryLedger data={data} timezone={timezone} onConfirmBaseSalary={onConfirmBaseSalary} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} /> : <FilteredLedger details={periodDetails} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />}</>
+  return isFullMonth ? (
+    <SalaryLedger data={data} lessons={periodLessons} timezone={timezone} onConfirmBaseSalary={onConfirmBaseSalary} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />
+  ) : (
+    <>
+      <PeriodOverview lessons={periodLessons} details={periodDetails} period={period} />
+      <FilteredLedger details={periodDetails} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />
+    </>
+  )
 }
 
 function FilteredLedger({ details, timezone, onAdjustPerformancePay, onAdjustWorkHour }: { details: SalaryMonthResponse['details']; timezone: string; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
   const groupedDetails = groupDetailsByDate(details, timezone)
-  return <section className="salary-ledger-section"><div className="ledger-heading"><span><small>当前筛选</small><h2>课时明细</h2></span><b>{details.length} 节已确认</b></div>{details.length === 0 ? <div className="ledger-empty"><span aria-hidden="true">◷</span><b>当前周期没有匹配的已确认课程</b><p>调整筛选条件，或先到日历完成课后确认。</p></div> : <div className="ledger-groups">{groupedDetails.map(([date, items]) => <section className="ledger-day" key={date}><div className="ledger-date"><b>{formatDateHeading(date)}</b><span>{formatCompactMinutes(items.reduce((total, item) => total + item.workHourRecord.countedMinutes, 0))}</span></div><div className="ledger-list">{items.map((item) => <LessonLedgerItem key={item.lesson.id} item={item} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />)}</div></section>)}</div>}</section>
+  return <section className="salary-ledger-section"><div className="ledger-heading"><span><small>当前筛选</small><h2>课时明细</h2></span><b>{details.length} 节已确认</b></div>{details.length === 0 ? <div className="ledger-empty"><Clock3 size={22} strokeWidth={1.75} aria-hidden="true" /><b>当前周期没有匹配的已确认课程</b><p>调整筛选条件，或先到日历完成课后确认。</p></div> : <div className="ledger-groups">{groupedDetails.map(([date, items]) => <section className="ledger-day" key={date}><div className="ledger-date"><b>{formatDateHeading(date)}</b><span>{formatCompactMinutes(items.reduce((total, item) => total + item.workHourRecord.countedMinutes, 0))}</span></div><div className="ledger-list">{items.map((item) => <LessonLedgerItem key={item.lesson.id} item={item} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />)}</div></section>)}</div>}</section>
 }
 
 function PeriodOverview({ lessons, details, period }: { lessons: LessonView[]; details: SalaryMonthResponse['details']; period: StatisticsPeriod }) {
@@ -224,8 +231,10 @@ function SalaryError({ error, onRetry }: { error: unknown; onRetry: () => void }
   return <ErrorState message={requestError.message} traceId={requestError.traceId} onRetry={onRetry} />
 }
 
-function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformancePay, onAdjustWorkHour }: { data: SalaryMonthResponse; timezone: string; onConfirmBaseSalary: () => void; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
+function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPerformancePay, onAdjustWorkHour }: { data: SalaryMonthResponse; lessons: LessonView[]; timezone: string; onConfirmBaseSalary: () => void; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
   const { summary, details } = data
+  const scheduled = lessons.filter((item) => item.status === 'SCHEDULED').length
+  const cancelled = lessons.filter((item) => item.status === 'CANCELLED').length
   const obligationPercent = summary.obligationTargetMinutes > 0
     ? Math.min(100, Math.round(summary.obligationMinutes / summary.obligationTargetMinutes * 100))
     : 0
@@ -234,16 +243,29 @@ function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformance
   return (
     <>
       <section className="salary-summary">
-        <div className="summary-head">
-          <b>本月义务课时</b>
-          <span className={summary.baseSalaryStatus === 'CONFIRMED' ? 'success-text' : 'warning'}>
+        <div className="salary-hero-kicker">
+          <span>MONTHLY / LEDGER</span>
+          <span className={`glass-status-pill ${summary.baseSalaryStatus === 'CONFIRMED' ? 'is-confirmed' : 'is-pending'}`}>
             {salaryStatusLabel[summary.baseSalaryStatus]}
           </span>
         </div>
-        <strong>{formatCompactMinutes(summary.obligationMinutes)} <small>/ {formatCompactMinutes(summary.obligationTargetMinutes)}</small></strong>
-        <span className="unit">已完成</span>
-        <div className="progress-track light" aria-label={`义务课时完成 ${obligationPercent}%`}>
-          <i style={{ width: `${obligationPercent}%` }} />
+        <div className="salary-hero-main">
+          <div>
+            <p className="salary-hero-label">预计本月合计</p>
+            <strong className="salary-hero-total">{formatCurrencyFen(summary.estimatedTotalFen)}</strong>
+          </div>
+          {summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && (
+            <button className="primary-button compact" type="button" onClick={onConfirmBaseSalary}>确认底薪</button>
+          )}
+        </div>
+        <div className="salary-obligation-box">
+          <div className="summary-head">
+            <b>本月义务课时</b>
+            <span><strong>{formatCompactMinutes(summary.obligationMinutes)}</strong> / {formatCompactMinutes(summary.obligationTargetMinutes)} · 剩余 {formatCompactMinutes(summary.remainingObligationMinutes)}</span>
+          </div>
+          <div className="progress-track light" aria-label={`义务课时完成 ${obligationPercent}%`}>
+            <i style={{ width: `${obligationPercent}%` }} />
+          </div>
         </div>
         <div className="summary-metrics">
           <span>底薪候选<b>{formatCurrencyFen(summary.baseSalaryCandidateFen)}</b></span>
@@ -252,10 +274,17 @@ function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformance
         </div>
       </section>
 
-      <section className="range-metrics salary-metrics" aria-label="月度关键统计">
-        <div className="metric blue"><span>有效课时</span><strong>{formatCompactMinutes(summary.confirmedEffectiveMinutes)}</strong></div>
-        <div className="metric green"><span>剩余义务</span><strong>{formatCompactMinutes(summary.remainingObligationMinutes)}</strong></div>
-        <div className="metric amber"><span>预计合计</span><strong>{formatCurrencyFen(summary.estimatedTotalFen)}</strong></div>
+      <section className="statistics-bento-row" aria-label="月度授课概览">
+        <div className="statistics-bento-tile">
+          <span>有效计入课时</span>
+          <strong>{formatCompactMinutes(summary.confirmedEffectiveMinutes)}</strong>
+          <small>已确认 {details.length} 节 · 已取消 {cancelled} 节</small>
+        </div>
+        <div className="statistics-bento-tile">
+          <span>本月待上排课</span>
+          <strong>{scheduled} <small>节</small></strong>
+          <small>课后确认后自动入账</small>
+        </div>
       </section>
 
       <section className="salary-ledger-section">
@@ -268,7 +297,7 @@ function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformance
         </div>
         {details.length === 0 ? (
           <div className="ledger-empty">
-            <span aria-hidden="true">◷</span>
+            <Clock3 size={22} strokeWidth={1.75} aria-hidden="true" />
             <b>这个月还没有已确认课程</b>
             <p>排课不会直接计入薪资；确认上课结果后，课时拆分和课酬会出现在这里。</p>
           </div>
@@ -347,7 +376,7 @@ function LessonLedgerItem({
           <b>{isBlocked ? '待处理' : formatCurrencyFen(performancePay.amountFen ?? 0)}</b>
           <small>{formatCompactMinutes(workHourRecord.countedMinutes)} 计入</small>
         </span>
-        <i aria-hidden="true">⌄</i>
+        <ChevronDown size={16} className="ledger-chevron" aria-hidden="true" />
       </summary>
       <div className="ledger-detail">
         <div className="ledger-split" aria-label="本节课时拆分">

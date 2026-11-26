@@ -37,16 +37,22 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div ref={shell} data-section={section} className={`app-shell theme-${theme}${isAgent ? ' app-shell-agent' : ''}`}>
       <header className="shell-top">
-        <Link className="shell-wordmark" to="/"><BrandMark />教时账本</Link>
+        <Link className="shell-wordmark" to="/">
+          <BrandMark />
+          <span className="shell-wordmark-copy">
+            <b>教时账本</b>
+            <small>WORKBENCH</small>
+          </span>
+        </Link>
         <ThemePopoverButton />
       </header>
       <main ref={screen} className="screen">{children}</main>
       {workspaceId && <nav className="bottom-nav" aria-label="主导航">
-        <NavItem to="/" label="今日" icon={<Sun size={21} strokeWidth={1.8} />} active={location.pathname === '/'} />
-        <NavItem to="/calendar" label="日历" icon={<CalendarDays size={21} strokeWidth={1.8} />} active={location.pathname === '/calendar'} />
-        <NavItem to="/statistics" label="统计" icon={<ChartNoAxesColumnIncreasing size={21} strokeWidth={1.8} />} active={location.pathname === '/statistics'} />
-        <NavItem to="/agent" label="助手" icon={<Sparkles size={21} strokeWidth={1.8} />} active={location.pathname === '/agent'} />
-        <NavItem to="/settings" label="我的" icon={<UserRound size={21} strokeWidth={1.8} />} active={location.pathname.startsWith('/settings')} />
+        <NavItem to="/" label="今日" icon={<Sun size={20} strokeWidth={1.85} />} active={location.pathname === '/'} />
+        <NavItem to="/calendar" label="日历" icon={<CalendarDays size={20} strokeWidth={1.85} />} active={location.pathname === '/calendar'} />
+        <NavItem to="/statistics" label="统计" icon={<ChartNoAxesColumnIncreasing size={20} strokeWidth={1.85} />} active={location.pathname === '/statistics'} />
+        <NavItem to="/agent" label="助手" icon={<Sparkles size={20} strokeWidth={1.85} />} active={location.pathname === '/agent'} />
+        <NavItem to="/settings" label="我的" icon={<UserRound size={20} strokeWidth={1.85} />} active={location.pathname.startsWith('/settings')} />
       </nav>}
     </div>
   )
@@ -60,13 +66,14 @@ export function ThemePopoverButton() {
     <Popover.Root open={themeOpen} onOpenChange={setThemeOpen}>
       <Popover.Trigger asChild>
         <button className="theme-trigger" type="button" aria-label="选择界面主题">
-          <Palette size={17} strokeWidth={2} aria-hidden="true" />
+          <Palette size={17} strokeWidth={1.9} aria-hidden="true" />
           <span>主题</span>
         </button>
       </Popover.Trigger>
       <Popover.Content className="theme-popover" align="end" sideOffset={8} collisionPadding={12}>
         <header>
-          <b>界面色调</b>
+          <span>AMBIENCE</span>
+          <b>界面雾霭色调</b>
         </header>
         <div className="theme-options">
           {THEMES.map((item) => (
@@ -89,7 +96,16 @@ export function ThemePopoverButton() {
 }
 
 export function BrandMark() {
-  return <span className="glass-brand-mark" aria-hidden="true"><i /><i /><i /></span>
+  return (
+    <span className="glass-brand-mark" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+        <rect x="4" y="4.5" width="12.5" height="15.5" rx="3.5" fill="currentColor" fillOpacity="0.26" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8.5 3.5H17.5C19.1569 3.5 20.5 4.84315 20.5 6.5V16.5C20.5 17.8807 19.3807 19 18 19H16.5" stroke="currentColor" strokeOpacity="0.72" strokeWidth="1.35" strokeLinecap="round" />
+        <path d="M7.5 9.5H13M7.5 13H11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="13.2" cy="15.8" r="1.4" fill="currentColor" />
+      </svg>
+    </span>
+  )
 }
 
 function NavItem({ to, label, icon, active }: { to: string; label: string; icon: ReactNode; active: boolean }) {

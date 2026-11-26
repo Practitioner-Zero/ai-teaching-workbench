@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { RotateCw } from 'lucide-react'
+import { StatePrismArt } from './GlassArtwork'
 
 interface StateProps {
   title: string
@@ -11,20 +13,29 @@ interface StateProps {
 function StatePanel({ title, description, action, traceId, variant = 'empty' }: StateProps) {
   return (
     <section className={`async-state async-state-${variant}`} aria-live="polite">
-      <h2>{title}</h2>
-      <p>{description}</p>
-      {traceId && <p className="trace-id">追踪编号：{traceId}</p>}
-      {action}
+      <StatePrismArt variant={variant} />
+      <div className="async-state-copy">
+        <h2>{title}</h2>
+        <p>{description}</p>
+        {traceId && <p className="trace-id">追踪编号：{traceId}</p>}
+      </div>
+      {action && <div className="async-state-actions">{action}</div>}
     </section>
   )
 }
 
 export function LoadingState({ label = '正在读取课程与统计信息…' }: { label?: string }) {
   return (
-    <section className="async-state" aria-busy="true" aria-live="polite">
-      <span className="async-spinner" aria-hidden="true" />
-      <h2>正在整理教学账本</h2>
-      <p>{label}</p>
+    <section className="async-state async-state-loading" aria-busy="true" aria-live="polite">
+      <div className="glass-skeleton-stack" aria-hidden="true">
+        <span className="skeleton-pill short" />
+        <span className="skeleton-block" />
+        <span className="skeleton-row"><i /><i /></span>
+      </div>
+      <div className="async-state-copy">
+        <h2>正在整理教学账本</h2>
+        <p>{label}</p>
+      </div>
     </section>
   )
 }
@@ -52,7 +63,7 @@ export function ErrorState({
       description={message}
       traceId={traceId}
       variant="error"
-      action={onRetry ? <button type="button" onClick={onRetry}>重新加载</button> : undefined}
+      action={onRetry ? <button className="secondary-button" type="button" onClick={onRetry}><RotateCw size={15} aria-hidden="true" />重新加载</button> : undefined}
     />
   )
 }
