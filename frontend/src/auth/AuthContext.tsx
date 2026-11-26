@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, TextField } from '@radix-ui/themes'
-import { ShieldCheck } from 'lucide-react'
+import { ArrowRight, ShieldCheck } from 'lucide-react'
 import { authApi, setUnauthorizedHandler } from '../api/client'
 import { ApiRequestError } from '../api/client'
 import { getRequestError } from '../api/errors'
 import type { AuthCredentials, AuthMe } from '../api/types'
-import { ThemePopoverButton } from '../components/Shell'
+import { AuthShowcaseArt } from '../components/GlassArtwork'
+import { BrandMark, ThemePopoverButton } from '../components/Shell'
 import { useTheme } from '../theme'
 
 type AuthContextValue = { me?: AuthMe; loading: boolean; login: (input: AuthCredentials) => Promise<void>; register: (input: AuthCredentials) => Promise<void>; refreshMe: () => Promise<AuthMe | undefined>; logout: () => Promise<void> }
@@ -79,9 +80,10 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
       </div>
       <section className="auth-card">
         <header className="auth-brand">
-          <span className="glass-brand-mark" aria-hidden="true"><i /><i /><i /></span>
+          <BrandMark />
           <span className="auth-brand-name">教时账本</span>
         </header>
+        <AuthShowcaseArt />
         <div className="auth-intro">
           <h1>{isLogin ? '登录工作台' : '创建账号'}</h1>
           <p>{isLogin ? '排课、课时与每月课酬，集中在一个只属于你的工作台。' : '创建账号后，建立自己的课程、学生和课酬记录。'}</p>
@@ -126,7 +128,7 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
               : <small className="auth-field-hint">{isLogin ? '请输入至少 8 个字符' : '密码至少需要 8 个字符'}</small>}
           </label>
           {(message || error !== undefined) && <div className="inline-error" role="alert">{message || authErrorMessage(error)}</div>}
-          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在进入…' : isLogin ? '进入工作台' : '创建并进入工作台'}<span aria-hidden="true">→</span></Button>
+          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在进入…' : isLogin ? '进入工作台' : '创建并进入工作台'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
         </form>
         <p className="auth-privacy"><ShieldCheck size={14} aria-hidden="true" />课程与课酬记录只在你的工作区中可见</p>
         <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setFieldErrors({}); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>

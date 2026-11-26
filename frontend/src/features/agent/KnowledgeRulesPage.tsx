@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Plus } from 'lucide-react'
 import { knowledgeRuleApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
@@ -31,13 +32,13 @@ export function KnowledgeRulesPage() {
   const inactiveRules = rules.filter((item) => item.status !== 'ACTIVE')
   return <>
     <Header title="规则库" subtitle="记录口头约定，供 AI 检索解释；不直接改变账务" backTo="/settings" />
-    <section className="knowledge-summary">
-      <div><span>启用规则</span><b>{activeRules.length}</b></div>
-      <button className="primary-button" type="button" onClick={() => setEditing(null)}>＋ 记录规则</button>
+    <section className="catalog-summary catalog-summary-v3">
+      <div><span>启用规则</span><b>{activeRules.length}</b><small>条约定可供助手检索解释</small></div>
+      <button className="catalog-add-button" type="button" onClick={() => setEditing(null)}><Plus size={17} aria-hidden="true" />记录规则</button>
     </section>
     {rules.length === 0
       ? <EmptyState title="还没有规则条目" description="可手动记录口头约定，也可让 AI 生成候选后确认保存。规则只用于解释，不会替代薪资计算。" action={<button className="primary-button" type="button" onClick={() => setEditing(null)}>记录第一条规则</button>} />
-      : <div className="knowledge-groups">
+      : <div className="catalog-groups">
         <KnowledgeRuleGroup title="当前启用" rules={activeRules} onEdit={setEditing} />
         <KnowledgeRuleGroup title="已停用" rules={inactiveRules} onEdit={setEditing} muted />
       </div>}
@@ -47,11 +48,11 @@ export function KnowledgeRulesPage() {
 
 function KnowledgeRuleGroup({ title, rules, onEdit, muted = false }: { title: string; rules: KnowledgeRule[]; onEdit: (rule: KnowledgeRule) => void; muted?: boolean }) {
   if (rules.length === 0) return null
-  return <section className={muted ? 'knowledge-group is-muted' : 'knowledge-group'}>
-    <div className="section-title"><h2>{title}</h2><span className="muted">{rules.length} 条</span></div>
-    <div className="knowledge-list">{rules.map((rule) => <button type="button" key={rule.id} onClick={() => onEdit(rule)}>
+  return <section className={muted ? 'catalog-group is-muted' : 'catalog-group'}>
+    <div className="catalog-group-heading"><div><span>{muted ? '历史约定' : '生效约定'}</span><h2>{title}</h2></div><b>{rules.length}</b></div>
+    <div className="catalog-list catalog-list-v3 knowledge-capsule-list">{rules.map((rule) => <button type="button" key={rule.id} onClick={() => onEdit(rule)}>
       <span className="knowledge-rule-copy"><small>{rule.source === 'AGENT' ? 'AI 候选确认' : '手动记录'}</small><b>{rule.title}</b><span>{rule.content}</span></span>
-      <span className="catalog-edit-label">编辑</span>
+      <span className="catalog-edit-label"><span>编辑</span><ChevronRight size={16} aria-hidden="true" /></span>
     </button>)}</div>
   </section>
 }

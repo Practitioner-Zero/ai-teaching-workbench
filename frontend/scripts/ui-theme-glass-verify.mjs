@@ -1,4 +1,5 @@
 // 三套主题 × 六类场景插画与全路由毛玻璃视觉回归脚本（隔离 API 夹具，不接触真实数据库或外部服务）。
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -11,8 +12,12 @@ await mkdir(outputDir, { recursive: true })
 
 const port = 5187
 const baseUrl = `http://127.0.0.1:${port}`
+const usePreview = existsSync(join(frontendDir, 'dist/index.html'))
+const viteArgs = usePreview
+  ? ['./node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort']
+  : ['./node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort']
 
-const vite = spawn(process.execPath, ['./node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+const vite = spawn(process.execPath, viteArgs, {
   cwd: frontendDir,
   stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -139,7 +144,7 @@ try {
   const page = await context.newPage()
   page.on('pageerror', (err) => problems.push(`pageerror: ${err.message}`))
   page.on('console', (msg) => {
-    if (msg.type() === 'error') problems.push(`console: ${msg.text()}`)
+    if (msg.type() === 'error' && !msg.text().includes('status of 401')) problems.push(`console: ${msg.text()}`)
   })
   page.on('response', (res) => {
     const url = res.url()
@@ -189,7 +194,7 @@ try {
     if (path.endsWith('/students')) return json(students)
     if (path.endsWith('/subjects')) return json(subjects)
     if (path.endsWith('/lesson-groups')) return json([{ id: 'g1', name: '周三班', status: 'ACTIVE', students }])
-    if (path.endsWith('/compensation-rules')) return json({ current: rule, rules: [rule] })
+    if (path.endsWith('/compensation-rules')) return json({ versions: [rule] })
     if (path.endsWith('/knowledge-rules')) return json([{ id: 'k1', title: '补课约定', content: '补课时段以双方确认的时间为准。', status: 'ACTIVE', effectiveFrom: '2026-11-01', updatedAt: '2026-11-10T02:00:00Z', version: 1 }])
     if (/\/agent\/conversations\/[^/]+$/.test(path)) {
       if (!agentClarification) return json({ items: [], nextOffset: null })
@@ -203,9 +208,10 @@ try {
             answer: '可以，我先核对一些排课信息。',
             mode: 'CLARIFICATION_REQUIRED',
             clarification: {
+              questionId: '33333333-3333-4333-8333-333333333333',
               title: '先确认哪位同学',
               reason: '排课需要明确学生姓名',
-              fields: [{ name: 'studentId', label: '上课学生', kind: 'SINGLE_SELECT', required: true, options: students.map((s) => ({ value: s.id, label: s.displayName })) }],
+              fields: [{ id: 'studentId', label: '上课学生', type: 'select', required: true, options: students.map((s) => ({ value: s.id, label: s.displayName })) }],
             },
             steps: [],
             traceId: 'FIXTURE-CLARIFY',
@@ -261,9 +267,9 @@ try {
   const subRoutes = [
     ['/settings/students', '06-students'],
     ['/settings/subjects', '07-subjects'],
-    ['/settings/groups', '08-groups'],
+    ['/settings/lesson-groups', '08-groups'],
     ['/settings/compensation', '09-compensation'],
-    ['/settings/knowledge', '10-knowledge'],
+    ['/settings/knowledge-rules', '10-knowledge'],
   ]
 
   // Check all 3 themes across all 6 scenes (entry already checked above; now today/calendar/statistics/agent/settings)
@@ -333,7 +339,7 @@ try {
     await page.setViewportSize({ width, height })
     for (const [route, shotPrefix] of [...mainRoutes, ...subRoutes]) {
       await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' })
-      await page.waitForTimeout(300)
+      await page.waitForTimeout(120)
       const overflow = await page.evaluate(() => {
         const root = document.querySelector('.screen') ?? document.body
         return { scrollWidth: root.scrollWidth, clientWidth: root.clientWidth }

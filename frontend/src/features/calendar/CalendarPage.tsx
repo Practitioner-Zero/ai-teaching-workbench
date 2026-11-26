@@ -1,6 +1,6 @@
 import { ValueSelect, DateTimeControl } from "../../components/ThemedControls"
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react'
+import { CalendarCheck2, ChevronLeft, ChevronRight, Plus, Repeat, Search } from 'lucide-react'
 import { SegmentedControl } from '@radix-ui/themes'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -110,13 +110,13 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
     <div ref={top}><Header title="排课日历" /></div>
     {savedLesson && <section className="saved-lesson-notice" role="status"><div><b>排课已调整</b><p>{dateKeyFromInstant(savedLesson.plannedStartAt, timeZone)} · {formatTime(savedLesson.plannedStartAt, timeZone)} · {savedLesson.subject.name} · {savedLesson.participants.map((student) => student.displayName).join('、')}</p></div><button className="secondary-button" type="button" onClick={() => setSavedLesson(undefined)}>知道了</button></section>}
     {savedRecurring && <section className="saved-lesson-notice" role="status"><div><b>周期排课已生成 {savedRecurring.createdLessonCount} 节课</b><p>已定位到首节课所在周，可切换日、周、月查看安排。</p></div><button className="secondary-button" type="button" onClick={() => setSavedRecurring(undefined)}>知道了</button></section>}
-    <div className="calendar-tools">
     <section className="calendar-command-bar">
       <SegmentedControl.Root className="calendar-period-control" value={mode} onValueChange={(value) => setMode(value as CalendarMode)} size="2" aria-label="日历视图">
         {([['day', '日'], ['week', '周'], ['month', '月']] as const).map(([value, label]) => <SegmentedControl.Item key={value} value={value}>{label}</SegmentedControl.Item>)}
       </SegmentedControl.Root>
       <div className="calendar-command-actions"><button className="secondary-button" type="button" onClick={() => { setSelectionMode((current) => !current); setBatchSelection([]) }}>{selectionMode ? '退出选择' : '批量确认'}</button><button className="calendar-add-button" type="button" onClick={() => openCreateLesson()}><Plus size={16} strokeWidth={2.3} aria-hidden="true" />排一节课</button></div>
     </section>
+    <div className="calendar-tools">
     <section className="date-navigator ledger-navigator" aria-label="选择日期">
       <button type="button" aria-label="上一段时间" onClick={() => setDate(addDays(selectedDate, -step))}><ChevronLeft size={19} strokeWidth={2.2} aria-hidden="true" /></button>
       <div className="calendar-date-heading"><span>{modeHeading(selectedDate, mode, bootstrapQuery.data.workspace.weekStartsOn)}</span><small>{visibleLessons.length} 节安排</small><DateTimeControl aria-label="跳转日期" type="date" commitValidOnly value={selectedDate} onValueChange={(next) => { if (isCalendarDate(next)) setDate(next) }} /></div>
@@ -140,7 +140,7 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
       {mode === 'month' && <MonthView selectedDate={selectedDate} grouped={grouped} timeZone={timeZone} weekStartsOn={bootstrapQuery.data.workspace.weekStartsOn} onSelect={(nextDate) => { setDate(nextDate); setMode('day') }} />}
     </>}
     {selectionMode && <div className="batch-selection-bar"><span>已选择 {batchSelection.length} 节</span><button className="primary-button" type="button" disabled={batchSelection.length === 0} onClick={() => setBatchConfirmOpen(true)}>继续确认</button></div>}
-    <section className="calendar-secondary-actions"><button type="button" onClick={() => setRecurringOpen(true)}><span>↻</span><b>周期排课</b><small>先预览，再整批生成</small></button><button type="button" onClick={() => { setDate(dateKeyInTimeZone(new Date(), timeZone)); setMode('day') }}><span>今</span><b>回到今天</b><small>查看待确认课程</small></button></section>
+    <section className="calendar-secondary-actions"><button type="button" onClick={() => setRecurringOpen(true)}><span className="bento-icon-pill" aria-hidden="true"><Repeat size={16} /></span><b>周期排课</b><small>先预览，再整批生成</small></button><button type="button" onClick={() => { setDate(dateKeyInTimeZone(new Date(), timeZone)); setMode('day') }}><span className="bento-icon-pill" aria-hidden="true"><CalendarCheck2 size={16} /></span><b>回到今天</b><small>查看待确认课程</small></button></section>
     <CreateLessonSheet open={createOpen} workspaceId={workspaceId} date={selectedDate} bootstrap={bootstrapQuery.data} templateLesson={createTemplate} onClose={() => setCreateOpen(false)} onCreated={(lesson) => { setDate(dateKeyFromInstant(lesson.plannedStartAt, timeZone)); setMode('day'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />
     <RecurringLessonSheet open={recurringOpen} workspaceId={workspaceId} date={selectedDate} bootstrap={bootstrapQuery.data} onClose={() => setRecurringOpen(false)} onCreated={(result) => { setSavedLesson(undefined); setSavedRecurring(result); const first = [...result.lessons].sort((left, right) => left.plannedStartAt.localeCompare(right.plannedStartAt))[0]; if (first) setDate(dateKeyFromInstant(first.plannedStartAt, timeZone)); setMode('week'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />
     <EditLessonSheet lesson={editingLesson} workspaceId={workspaceId} bootstrap={bootstrapQuery.data} onClose={() => setEditingLesson(undefined)} onSaved={(lesson) => { setSavedRecurring(undefined); setSavedLesson(lesson); setDate(dateKeyFromInstant(lesson.plannedStartAt, timeZone)); setMode('day'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />

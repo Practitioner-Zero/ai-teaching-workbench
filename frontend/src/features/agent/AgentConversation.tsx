@@ -8,6 +8,7 @@ import { ApiRequestError } from '../../api/client'
 import type { AgentCandidate, AgentCandidateStatus, AgentChatRequest, AgentChatResponse, AgentRunIdentity, AgentRunSnapshot, AgentHistoryTurn } from '../../api/types'
 import { newIdempotencyKey } from '../../lib/format'
 import { CandidateCard, formatAgentAnswer } from './AgentCandidateCards'
+import { AgentDeckArt } from '../../components/GlassArtwork'
 import { ClarificationForm } from './ClarificationForm'
 
 type ChatMessage = UIMessage<unknown, { result: AgentChatResponse; failure: {
@@ -338,7 +339,8 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       <div className="agent-transcript-content" ref={transcriptContent}>
       {olderControl}
       {!messages.length && <section className="agent-hero">
-        <div><h2>今天想先处理什么？</h2><p>排课、查课时、核对课酬都可以。涉及修改时，我会先请你确认。</p></div>
+        <AgentDeckArt />
+        <div className="agent-hero-copy"><h2>今天想先处理什么？</h2><p>排课、查课时、核对课酬都可以。涉及修改时，我会先请你确认。</p></div>
       </section>}
       {messages.map((entry) => {
         const result = messageResult(entry)

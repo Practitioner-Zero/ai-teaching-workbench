@@ -1,4 +1,5 @@
 import { Fragment } from 'react'
+import { AlertCircle, Check, Repeat, Sparkles } from 'lucide-react'
 import type { AgentCandidate, AgentCatalogMutationCandidate, AgentConfirmationCandidate, AgentKnowledgeRuleCandidate, AgentLessonMutationCandidate, AgentRecurringScheduleCandidate } from '../../api/types'
 import { formatCompactMinutes } from '../../lib/format'
 
@@ -34,6 +35,13 @@ export function formatAgentAnswer(answer: string) {
   return blocks
 }
 
+function CandidateBadge({ executed, kind = 'default' }: { executed: boolean; kind?: 'default' | 'warning' | 'recurring' }) {
+  if (executed) return <i className="candidate-icon-badge is-done" aria-hidden="true"><Check size={15} strokeWidth={2.4} /></i>
+  if (kind === 'warning') return <i className="candidate-icon-badge is-warn" aria-hidden="true"><AlertCircle size={15} strokeWidth={2.1} /></i>
+  if (kind === 'recurring') return <i className="candidate-icon-badge" aria-hidden="true"><Repeat size={15} strokeWidth={2.1} /></i>
+  return <i className="candidate-icon-badge" aria-hidden="true"><Sparkles size={15} strokeWidth={2.1} /></i>
+}
+
 export function CandidateCard({ candidate, isPending, onExecute }: { candidate: AgentCandidate; isPending: boolean; onExecute: () => void }) {
   if (candidate.kind === 'LESSON_MUTATION') return <LessonMutationCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
   if (candidate.kind === 'KNOWLEDGE_RULE') return <KnowledgeRuleCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
@@ -45,7 +53,7 @@ export function CandidateCard({ candidate, isPending, onExecute }: { candidate: 
   const students = preview.participants.map((student) => student.displayName).join('、')
   const isExecuted = candidate.status === 'EXECUTED'
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>排课建议</small><h2>{isExecuted ? '排课已创建' : '待你确认的排课'}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <div className="agent-candidate-heading"><span><small>排课建议</small><h2>{isExecuted ? '排课已创建' : '待你确认的排课'}</h2></span><CandidateBadge executed={isExecuted} /></div>
     <dl>
       <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>学生</dt><dd>{students}</dd></div>
@@ -64,7 +72,7 @@ function LessonMutationCandidateCard({ candidate, isPending, onExecute }: { cand
   const beforeStudents = preview.before.participants.map((student) => student.displayName).join('、')
   const afterStudents = preview.after?.participants.map((student) => student.displayName).join('、')
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>课程调整</small><h2>{isExecuted ? (isCancel ? '课程已取消' : '课程已更新') : (isCancel ? '待你确认取消课程' : '待你确认更新课程')}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <div className="agent-candidate-heading"><span><small>课程调整</small><h2>{isExecuted ? (isCancel ? '课程已取消' : '课程已更新') : (isCancel ? '待你确认取消课程' : '待你确认更新课程')}</h2></span><CandidateBadge executed={isExecuted} kind={isCancel ? 'warning' : 'default'} /></div>
     <dl>
       <div><dt>原课程</dt><dd>{preview.before.subject.name} · {beforeStudents}</dd></div>
       <div><dt>原时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.before.plannedStartAt))} · {formatCompactMinutes(preview.before.plannedDurationMinutes)}</dd></div>
@@ -81,7 +89,7 @@ function KnowledgeRuleCandidateCard({ candidate, isPending, onExecute }: { candi
   if (!preview) return null
   const isExecuted = candidate.status === 'EXECUTED'
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>规则建议</small><h2>{isExecuted ? '规则已保存' : '待你确认的规则'}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <div className="agent-candidate-heading"><span><small>规则建议</small><h2>{isExecuted ? '规则已保存' : '待你确认的规则'}</h2></span><CandidateBadge executed={isExecuted} /></div>
     <dl>
       <div><dt>标题</dt><dd>{preview.title}</dd></div>
       <div><dt>规则</dt><dd>{preview.content}</dd></div>
@@ -96,7 +104,7 @@ function CatalogCandidateCard({ candidate, isPending, onExecute }: { candidate: 
   const isExecuted = candidate.status === 'EXECUTED'
   const action = preview.type.startsWith('CREATE') ? '新增' : preview.afterStatus === 'INACTIVE' ? '归档/停用' : '更新'
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>教学资料</small><h2>{isExecuted ? '教学资料已更新' : `待你确认的${preview.entityLabel}变更`}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <div className="agent-candidate-heading"><span><small>教学资料</small><h2>{isExecuted ? '教学资料已更新' : `待你确认的${preview.entityLabel}变更`}</h2></span><CandidateBadge executed={isExecuted} /></div>
     <dl>
       <div><dt>操作</dt><dd>{action}{preview.entityLabel}</dd></div>
       {preview.beforeDisplay && <div><dt>变更前</dt><dd>{preview.beforeDisplay}</dd></div>}
@@ -120,7 +128,7 @@ function RecurringCandidateCard({ candidate, isPending, onExecute }: { candidate
   const isExecuted = candidate.status === 'EXECUTED'
   const hasConflicts = schedule.conflicts.length > 0
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>周期排课</small><h2>{isExecuted ? '周期排课已创建' : hasConflicts ? '周期排课存在冲突' : '待你确认的周期排课'}</h2></span><i>{isExecuted ? '✓' : hasConflicts ? '!' : '↻'}</i></div>
+    <div className="agent-candidate-heading"><span><small>周期排课</small><h2>{isExecuted ? '周期排课已创建' : hasConflicts ? '周期排课存在冲突' : '待你确认的周期排课'}</h2></span><CandidateBadge executed={isExecuted} kind={hasConflicts ? 'warning' : 'recurring'} /></div>
     <dl>
       <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>学生</dt><dd>{students}</dd></div>
@@ -140,7 +148,7 @@ function ConfirmationCandidateCard({ candidate, isPending, onExecute }: { candid
   const isExecuted = candidate.status === 'EXECUTED'
   const amount = preview.performancePay.amountFen == null ? '待规则处理' : `¥${(preview.performancePay.amountFen / 100).toFixed(2)}`
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>课后记录</small><h2>{isExecuted ? '课后事实已提交' : '待你确认的课后事实'}</h2></span><i>{isExecuted ? '✓' : '!'}</i></div>
+    <div className="agent-candidate-heading"><span><small>课后记录</small><h2>{isExecuted ? '课后事实已提交' : '待你确认的课后事实'}</h2></span><CandidateBadge executed={isExecuted} /></div>
     <dl>
       <div><dt>课程</dt><dd>{preview.lesson.subject.name} · {preview.lesson.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>到课</dt><dd>{attendees}</dd></div>
@@ -151,4 +159,3 @@ function ConfirmationCandidateCard({ candidate, isPending, onExecute }: { candid
     {!isExecuted && <><p>确认后会检查课程是否有变化，再按你的薪资规则计算课时与课酬。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在提交…' : '确认提交课后事实'}</button></>}
   </section>
 }
-
