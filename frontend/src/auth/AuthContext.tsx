@@ -6,6 +6,8 @@ import { authApi, setUnauthorizedHandler } from '../api/client'
 import { ApiRequestError } from '../api/client'
 import { getRequestError } from '../api/errors'
 import type { AuthCredentials, AuthMe } from '../api/types'
+import { ThemePopoverButton } from '../components/Shell'
+import { useTheme } from '../theme'
 
 type AuthContextValue = { me?: AuthMe; loading: boolean; login: (input: AuthCredentials) => Promise<void>; register: (input: AuthCredentials) => Promise<void>; refreshMe: () => Promise<AuthMe | undefined>; logout: () => Promise<void> }
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -35,14 +37,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     client.removeQueries({ predicate: (entry) => entry.queryKey[0] !== 'auth' })
     client.setQueryData(['auth', 'me'], next)
   }
+  const [theme] = useTheme()
   async function logout() { await authApi.logout(); clearSession() }
   async function refreshMe() { const result = await query.refetch(); return result.data ?? undefined }
-  if (query.isPending) return <div className="auth-loading">正在检查登录状态…</div>
-  if (!me) return <LoginPage error={authError ?? (query.error instanceof ApiRequestError && query.error.status !== 401 ? query.error : undefined)} onLogin={(v) => complete(() => authApi.login(v))} onRegister={(v) => complete(() => authApi.register(v))} />
+  if (query.isPending) return <div className={`auth-loading theme-${theme}`}>正在检查登录状态…</div>
+  if (!me) return <LoginPage theme={theme} error={authError ?? (query.error instanceof ApiRequestError && query.error.status !== 401 ? query.error : undefined)} onLogin={(v) => complete(() => authApi.login(v))} onRegister={(v) => complete(() => authApi.register(v))} />
   return <AuthContext.Provider key={me.user.id} value={{ me, loading: false, login: (v) => complete(() => authApi.login(v)), register: (v) => complete(() => authApi.register(v)), refreshMe, logout }}>{children}</AuthContext.Provider>
 }
 
-function LoginPage({ onLogin, onRegister, error }: { onLogin: (v: AuthCredentials) => Promise<void>; onRegister: (v: AuthCredentials) => Promise<void>; error?: unknown }) {
+function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | 'c'; onLogin: (v: AuthCredentials) => Promise<void>; onRegister: (v: AuthCredentials) => Promise<void>; error?: unknown }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -70,17 +73,17 @@ function LoginPage({ onLogin, onRegister, error }: { onLogin: (v: AuthCredential
   }
   const isLogin = mode === 'login'
   return (
-    <main className="auth-page">
-      <div className="auth-orbit auth-orbit-one" aria-hidden="true" />
-      <div className="auth-orbit auth-orbit-two" aria-hidden="true" />
+    <main className={`auth-page theme-${theme}`}>
+      <div className="auth-top-bar">
+        <ThemePopoverButton />
+      </div>
       <section className="auth-card">
         <header className="auth-brand">
-          <span className="auth-mark" aria-hidden="true"><i /><i /><i /></span>
-          <div><span className="auth-brand-name">教时账本</span><span className="entry-kicker">个人教学工作台</span></div>
+          <span className="glass-brand-mark" aria-hidden="true"><i /><i /><i /></span>
+          <span className="auth-brand-name">教时账本</span>
         </header>
         <div className="auth-intro">
-          <span className="auth-status"><i /> 排课与课酬，一处记录</span>
-          <h1>{isLogin ? '今天的课，清楚记下。' : '从这份清楚开始。'}</h1>
+          <h1>{isLogin ? '登录工作台' : '创建账号'}</h1>
           <p>{isLogin ? '排课、课时与每月课酬，集中在一个只属于你的工作台。' : '创建账号后，建立自己的课程、学生和课酬记录。'}</p>
         </div>
         <form ref={form} onSubmit={submit} noValidate>

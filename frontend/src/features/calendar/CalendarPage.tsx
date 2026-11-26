@@ -1,5 +1,5 @@
 import { ValueSelect, DateTimeControl } from "../../components/ThemedControls"
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react'
 import { SegmentedControl } from '@radix-ui/themes'
 import { useSearchParams } from 'react-router-dom'
@@ -36,6 +36,7 @@ export function CalendarPage() {
 }
 
 function CalendarContent({ workspaceId }: { workspaceId: string }) {
+  const top = useRef<HTMLDivElement>(null)
   const [searchParams] = useSearchParams()
   const linkedDate = searchParams.get('date')
   const linkedView = searchParams.get('view')
@@ -69,7 +70,7 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
     if (linkedView === 'day' || linkedView === 'week' || linkedView === 'month') setMode(linkedView)
   }, [linkedDate, linkedView])
   useEffect(() => {
-    if (savedLesson || savedRecurring) window.scrollTo({ top: 0, behavior: 'instant' })
+    if (savedLesson || savedRecurring) top.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }, [savedLesson, savedRecurring])
 
   const bootstrapQuery = useQuery({ queryKey: queryKeys.bootstrap(workspaceId), queryFn: () => workspaceApi.getBootstrap(workspaceId) })
@@ -106,9 +107,10 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
   }
 
   return <>
-    <Header title="日历排课" subtitle="查看安排、调整课程与课后确认" />
+    <div ref={top}><Header title="排课日历" /></div>
     {savedLesson && <section className="saved-lesson-notice" role="status"><div><b>排课已调整</b><p>{dateKeyFromInstant(savedLesson.plannedStartAt, timeZone)} · {formatTime(savedLesson.plannedStartAt, timeZone)} · {savedLesson.subject.name} · {savedLesson.participants.map((student) => student.displayName).join('、')}</p></div><button className="secondary-button" type="button" onClick={() => setSavedLesson(undefined)}>知道了</button></section>}
     {savedRecurring && <section className="saved-lesson-notice" role="status"><div><b>周期排课已生成 {savedRecurring.createdLessonCount} 节课</b><p>已定位到首节课所在周，可切换日、周、月查看安排。</p></div><button className="secondary-button" type="button" onClick={() => setSavedRecurring(undefined)}>知道了</button></section>}
+    <div className="calendar-tools">
     <section className="calendar-command-bar">
       <SegmentedControl.Root className="calendar-period-control" value={mode} onValueChange={(value) => setMode(value as CalendarMode)} size="2" aria-label="日历视图">
         {([['day', '日'], ['week', '周'], ['month', '月']] as const).map(([value, label]) => <SegmentedControl.Item key={value} value={value}>{label}</SegmentedControl.Item>)}
@@ -121,7 +123,7 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
       <button type="button" aria-label="下一段时间" onClick={() => setDate(addDays(selectedDate, step))}><ChevronRight size={19} strokeWidth={2.2} aria-hidden="true" /></button>
     </section>
     <section className="calendar-filter-panel" aria-label="日历搜索与筛选">
-      <label className="calendar-search"><Search size={16} strokeWidth={2.2} aria-hidden="true" /><input value={keyword} onChange={(event) => { setKeyword(event.target.value); setBatchSelection([]) }} placeholder="搜索学生或科目" /></label>
+      <label className="calendar-search"><Search size={16} strokeWidth={2.2} aria-hidden="true" /><input aria-label="搜索学生或科目" value={keyword} onChange={(event) => { setKeyword(event.target.value); setBatchSelection([]) }} placeholder="搜索学生或科目" /></label>
       <FilterPopover activeCount={activeFilterCount} onClear={clearFilters}>
         <div className="calendar-filter-row">
         <ValueSelect value={studentId} onValueChange={(next) => { setStudentId(next); setBatchSelection([]) }}><option value="">全部学生</option>{bootstrapQuery.data.students.filter((student) => student.status === 'ACTIVE').map((student) => <option key={student.id} value={student.id}>{student.displayName}</option>)}</ValueSelect>
@@ -131,6 +133,7 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
         </div>
       </FilterPopover>
     </section>
+    </div>
     {lessonsQuery.isPending ? <LoadingState label="正在整理课程账本…" /> : lessonsQuery.isError ? <ErrorState message={getRequestError(lessonsQuery.error).message} onRetry={() => lessonsQuery.refetch()} /> : <>
       {mode === 'day' && <DayView lessons={selectedLessons} selectedDate={selectedDate} timeZone={timeZone} selectionMode={selectionMode} selectedIds={batchSelection} onToggleSelection={(lesson) => setBatchSelection((current) => current.includes(lesson.id) ? current.filter((id) => id !== lesson.id) : [...current, lesson.id])} onConfirm={setConfirmingLesson} onEdit={setEditingLesson} onCancel={setCancellingLesson} onEndRecurring={setEndingRecurringLesson} onOpenDetails={setDetailLesson} onCreate={() => openCreateLesson()} />}
       {mode === 'week' && <WeekView startDate={visibleRange.fromDate} selectedDate={selectedDate} grouped={grouped} timeZone={timeZone} selectionMode={selectionMode} selectedIds={batchSelection} onToggleSelection={(lesson) => setBatchSelection((current) => current.includes(lesson.id) ? current.filter((id) => id !== lesson.id) : [...current, lesson.id])} onSelect={setDate} onConfirm={setConfirmingLesson} onEdit={setEditingLesson} onCancel={setCancellingLesson} onEndRecurring={setEndingRecurringLesson} onOpenDetails={setDetailLesson} />}

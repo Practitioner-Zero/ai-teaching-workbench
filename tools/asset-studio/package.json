@@ -1,0 +1,12 @@
+{
+  "name": "asset-studio",
+  "private": true,
+  "type": "module",
+  "description": "Offline Three.js renderer that produces the illustration cutouts used by the teacher workbench UI.",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}

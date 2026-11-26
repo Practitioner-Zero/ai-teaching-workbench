@@ -338,8 +338,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       <div className="agent-transcript-content" ref={transcriptContent}>
       {olderControl}
       {!messages.length && <section className="agent-hero">
-        <img className="agent-hero-orb" src="/assets/sculpt/orb.png" alt="" aria-hidden="true" />
-        <div><small>今天想先处理什么？</small><h2>把安排说出来，我来整理</h2><p>排课、查课时、核对课酬都可以。先生成方案，确认后才写入记录。</p></div>
+        <div><h2>今天想先处理什么？</h2><p>排课、查课时、核对课酬都可以。涉及修改时，我会先请你确认。</p></div>
       </section>}
       {messages.map((entry) => {
         const result = messageResult(entry)
