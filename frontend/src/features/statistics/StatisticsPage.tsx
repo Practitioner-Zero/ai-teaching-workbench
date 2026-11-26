@@ -95,7 +95,7 @@ function StatisticsContent({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <Header title="课时统计" subtitle="自然月课时与预计薪资" backTo="/" />
+      <Header title="课时与课酬" subtitle="薪资按自然月核算" />
       <StatisticsPeriodBar period={period} selectedDate={selectedDate} onPeriodChange={setPeriod} onDateChange={setSelectedDate} onPrevious={() => setSelectedDate((value) => period === 'month' ? shiftMonthDate(value, -1) : addDays(value, period === 'week' ? -7 : -1))} onNext={() => setSelectedDate((value) => period === 'month' ? shiftMonthDate(value, 1) : addDays(value, period === 'week' ? 7 : 1))} onCurrent={() => setSelectedDate(dateKeyInTimeZone(new Date(), bootstrapQuery.data.workspace.timezone))} />
       <StatisticsFilters activeCount={activeFilterCount} onClear={() => { setStudentId(''); setSubjectId(''); setLessonType(''); setHeadcount('') }} bootstrap={bootstrapQuery.data} studentId={studentId} subjectId={subjectId} lessonType={lessonType} headcount={headcount} onStudentChange={setStudentId} onSubjectChange={setSubjectId} onLessonTypeChange={setLessonType} onHeadcountChange={setHeadcount} />
       {salaryQuery.isPending ? <LoadingState label="正在读取自然月课时和课酬…" /> : null}
@@ -105,8 +105,8 @@ function StatisticsContent({ workspaceId }: { workspaceId: string }) {
       {salaryQuery.data ? (
         <>
           {searchParams.get('lesson') && !salaryQuery.data.details.some((item) => item.lesson.id === searchParams.get('lesson')) && <p className="result-warning" role="status">该月份未返回这节课的明细。请核对月份或重新加载，尚不能确认该记录的台账结果。</p>}
-          {period === 'month' && <div className="statistics-export-bar"><span>导出完整的月度已确认台账，便于与机构工资单核对</span><button className="secondary-button compact" type="button" onClick={() => downloadLedgerCsv(salaryQuery.data!, bootstrapQuery.data.workspace.timezone)}>导出 {month} 台账</button></div>}
           <StatisticsBody data={salaryQuery.data} lessons={lessonsQuery.data ?? []} period={period} bounds={bounds} timezone={bootstrapQuery.data.workspace.timezone} filters={{ studentId, subjectId, lessonType, headcount }} onConfirmBaseSalary={() => setConfirmingSalary(true)} onAdjustPerformancePay={setAdjustingDetail} onAdjustWorkHour={setAdjustingWorkHour} />
+          {period === 'month' && <div className="statistics-export-bar"><span>导出已确认台账，方便核对工资单</span><button className="secondary-button compact" type="button" onClick={() => downloadLedgerCsv(salaryQuery.data!, bootstrapQuery.data.workspace.timezone)}>导出 {month} 台账</button></div>}
           <ConfirmBaseSalarySheet workspaceId={workspaceId} data={confirmingSalary ? salaryQuery.data : undefined} onClose={() => setConfirmingSalary(false)} />
           <AdjustPerformancePaySheet workspaceId={workspaceId} monthVersion={salaryQuery.data.summary.version} detail={adjustingDetail} onClose={() => setAdjustingDetail(undefined)} />
           <AdjustWorkHourSheet workspaceId={workspaceId} monthVersion={salaryQuery.data.summary.version} detail={adjustingWorkHour} onClose={() => setAdjustingWorkHour(undefined)} />

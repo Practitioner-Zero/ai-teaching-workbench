@@ -131,9 +131,8 @@ export function WorkspaceRequired() {
   return (
     <section className="workspace-entry">
       <div className="entry-intro">
-        <span className="entry-kicker">个人教学工作台</span>
-        <h1>先把你的教学规则<br />装进工作台</h1>
-        <p>创建后即可人工排课、确认到课，并按同一套规则自动累计义务课时与绩效课酬。</p>
+        <h1>创建教学工作台</h1>
+        <p>填写学生、科目和课酬规则，完成后就可以开始排课。</p>
       </div>
 
       <form className="entry-panel setup-form" onSubmit={handleCreate} noValidate>
