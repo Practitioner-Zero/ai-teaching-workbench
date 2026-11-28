@@ -230,7 +230,7 @@ try {
   await page.waitForTimeout(450)
   await page.screenshot({ path: join(outputDir, '00-login-390.png') })
 
-  for (const [themeCode, label] of [['b', '海松'], ['c', '暖檀'], ['a', '蓝灰']]) {
+  for (const [themeCode, label] of [['b', '冷杉青岚'], ['c', '月影星灰'], ['a', '冰川雾蓝']]) {
     await page.getByRole('button', { name: '选择界面主题' }).click()
     await page.getByRole('button', { name: new RegExp(label) }).click()
     await page.waitForTimeout(350)
@@ -274,9 +274,9 @@ try {
 
   // Check all 3 themes across all 6 scenes (entry already checked above; now today/calendar/statistics/agent/settings)
   const themeMeta = [
-    ['a', '蓝灰'],
-    ['b', '海松'],
-    ['c', '暖檀'],
+    ['a', '冰川雾蓝'],
+    ['b', '冷杉青岚'],
+    ['c', '月影星灰'],
   ]
 
   for (const [themeCode, themeLabel] of themeMeta) {
@@ -355,7 +355,7 @@ try {
 
   // Also capture desktop 1440 in Theme B and Theme C on Today to prove desktop background spans 100% seamlessly
   await page.setViewportSize({ width: 1440, height: 900 })
-  for (const [themeCode, label] of [['b', '海松'], ['c', '暖檀'], ['a', '蓝灰']]) {
+  for (const [themeCode, label] of [['b', '冷杉青岚'], ['c', '月影星灰'], ['a', '冰川雾蓝']]) {
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: '选择界面主题' }).click()
     await page.getByRole('button', { name: new RegExp(label) }).click()
@@ -391,7 +391,7 @@ try {
   // Record lesson sheet on Today
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
   await page.waitForTimeout(350)
-  await page.getByRole('button', { name: /记录上课/ }).click()
+  await page.getByRole('button', { name: '记录上课', exact: true }).click()
   await page.locator('[role="dialog"]').waitFor({ state: 'visible' })
   await page.waitForTimeout(350)
   await page.screenshot({ path: join(outputDir, '17-record-390.png') })
@@ -400,7 +400,7 @@ try {
   // Agent history popover + clarification card
   await page.goto(`${baseUrl}/agent`, { waitUntil: 'networkidle' })
   await page.waitForTimeout(350)
-  await page.getByRole('button', { name: '记录' }).click()
+  await page.getByRole('button', { name: '记录', exact: true }).click()
   await page.locator('.agent-history-popover').waitFor({ state: 'visible' })
   await page.waitForTimeout(250)
   await page.screenshot({ path: join(outputDir, '14-agent-history-390.png') })
@@ -410,6 +410,139 @@ try {
   await page.reload({ waitUntil: 'networkidle' })
   await page.waitForTimeout(400)
   await page.screenshot({ path: join(outputDir, '15-agent-form-390.png') })
+
+  // Full Agent end-to-end conversation + interrupt & retry simulation
+  agentClarification = false
+  await page.evaluate(() => sessionStorage.clear())
+  await page.goto(`${baseUrl}/agent`, { waitUntil: 'networkidle' })
+  await page.waitForTimeout(350)
+
+  // 1) Interactive fanned deck + category filter tabs + preset fill + clear draft
+  await page.getByRole('tab', { name: '排课', exact: true }).click()
+  const schedulePresetCount = await page.locator('.agent-preset-row').count()
+  if (schedulePresetCount !== 2) problems.push(`agent-preset-filter-mismatch: count=${schedulePresetCount}`)
+  await page.getByRole('button', { name: /填入编辑：明天晚上 7 点/ }).click()
+  const filledDraft = await page.getByRole('textbox', { name: '告诉助手你的需求' }).inputValue()
+  if (!filledDraft.includes('明天晚上 7 点')) problems.push('agent-preset-fill-failed')
+  await page.getByRole('button', { name: '清空输入' }).click()
+  if ((await page.getByRole('textbox', { name: '告诉助手你的需求' }).inputValue()) !== '') problems.push('agent-clear-draft-failed')
+
+  // 2) Install streaming harness in page to test thinking -> mid-stream stop -> edit/regenerate -> timeout cancel-and-retry -> multi-step
+  await page.route('**/api/workspaces/fixture/agent/candidates/*/status', (route) => {
+    const id = route.request().url().split('/').at(-2)
+    return route.fulfill({ json: { id, kind: 'LESSON', status: 'READY_FOR_CONFIRMATION', expiresAt: '2099-10-14T06:00:00Z' } })
+  })
+  await page.evaluate(() => {
+    const originalFetch = window.fetch
+    window.__sim = { calls: [], controllers: [], snapshots: {}, cancels: [] }
+    window.fetch = async (input, init) => {
+      const url = String(input)
+      if (/\/api\/agent\/runs\/(status|cancel)$/.test(url)) {
+        const body = JSON.parse(init.body)
+        const isCancel = url.endsWith('/cancel')
+        if (isCancel) window.__sim.cancels.push(body)
+        const snap = window.__sim.snapshots[body.requestId] ?? (isCancel ? { state: 'CANCELLED' } : { state: 'UNKNOWN' })
+        return Response.json({ ...body, ...snap })
+      }
+      if (!url.endsWith('/api/agent/chat/stream')) return originalFetch(input, init)
+      const call = { body: JSON.parse(init.body), aborted: false }
+      window.__sim.calls.push(call)
+      return new Response(new ReadableStream({
+        start(controller) {
+          window.__sim.controllers.push(controller)
+          init.signal.addEventListener('abort', () => {
+            call.aborted = true
+            try { controller.error(new DOMException('Aborted', 'AbortError')) } catch {}
+          }, { once: true })
+        },
+      }), { headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+    }
+  })
+  const emitSim = (idx, events, close = false) => page.evaluate(({ idx, events, close }) => {
+    const ctrl = window.__sim.controllers[idx]
+    for (const ev of events) {
+      ctrl.enqueue(new TextEncoder().encode('data: ' + (ev === '[DONE]' ? ev : JSON.stringify(ev)) + '\n\n'))
+    }
+    if (close) ctrl.close()
+  }, { idx, events, close })
+
+  // Quick intent pill -> Send -> Thinking bubble appears -> Stop before text -> Interrupted note + Retry bar!
+  await page.getByRole('button', { name: '排单次课', exact: true }).click()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => window.__sim.calls.length === 1)
+  await page.locator('.agent-thinking-card').waitFor({ state: 'visible' })
+  await page.screenshot({ path: join(outputDir, '19-agent-thinking-390.png') })
+
+  await page.getByRole('button', { name: '停止回复' }).click()
+  await page.getByRole('button', { name: '重新生成' }).waitFor({ state: 'visible' })
+  await page.locator('.agent-interrupted-note').waitFor({ state: 'visible' })
+  await page.screenshot({ path: join(outputDir, '20-agent-stopped-retry-390.png') })
+
+  // Click 编辑重发 -> puts original prompt back into composer!
+  await page.getByRole('button', { name: '编辑重发' }).click()
+  const restoredText = await page.getByRole('textbox', { name: '告诉助手你的需求' }).inputValue()
+  if (!restoredText.includes('高中数学')) problems.push(`agent-edit-resend-mismatch: ${restoredText}`)
+  await page.getByRole('button', { name: '清空输入' }).click()
+
+  // Click 重新生成 -> sends a brand-new requestId!
+  await page.getByRole('button', { name: '重新生成' }).click()
+  await page.waitForFunction(() => window.__sim.calls.length === 2)
+  const idsCheck = await page.evaluate(() => window.__sim.calls[0].body.requestId !== window.__sim.calls[1].body.requestId)
+  if (!idsCheck) problems.push('agent-retry-reused-request-id')
+
+  // Simulate timeout failure -> UNKNOWN state -> Click 中止并重试 -> cancels run #2 and auto-starts run #3!
+  await emitSim(1, [
+    { type: 'start', messageId: 'm2' },
+    { type: 'text-start', id: 't2' },
+    { type: 'text-delta', id: 't2', delta: '正在检索周三晚间时段…' },
+    { type: 'data-failure', data: { code: 'AGENT_REQUEST_TIMEOUT', status: 504, traceId: 'sim-timeout' } },
+    { type: 'error', errorText: 'timeout' },
+    '[DONE]',
+  ], true)
+  await page.getByRole('button', { name: '中止并重试' }).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: '中止并重试' }).click()
+  await page.waitForFunction(() => window.__sim.cancels.length >= 2 && window.__sim.calls.length === 3)
+
+  // Complete run #3 with multi-step plan + lesson candidate + follow-up chips!
+  const lessonCandidate = {
+    kind: 'LESSON',
+    id: 'cand-lesson-1',
+    status: 'READY_FOR_CONFIRMATION',
+    expiresAt: '2099-10-14T06:00:00Z',
+    preview: {
+      subject: subjects[0],
+      lessonType: 'ONE_TO_ONE',
+      participants: [students[0]],
+      plannedStartAt: '2026-11-27T11:00:00Z',
+      plannedDurationMinutes: 90,
+    },
+  }
+  const fullAnswer = '**排课冲突检查通过**\n已为你准备好明晚 19:00 的高中数学一对一排课建议，确认下方卡片即可正式写入日历。'
+  await emitSim(2, [
+    { type: 'start', messageId: 'm3' },
+    { type: 'text-start', id: 't3' },
+    { type: 'text-delta', id: 't3', delta: fullAnswer },
+    { type: 'text-end', id: 't3' },
+    {
+      type: 'data-result',
+      data: {
+        answer: fullAnswer,
+        mode: 'QUERY_OR_CANDIDATE',
+        traceId: 'sim-ok',
+        candidates: [lessonCandidate],
+        steps: [
+          { id: 'step-1', label: '核对学生与晚间课程冲突', status: 'RESULT_RETURNED', candidateIds: [] },
+          { id: 'step-2', label: '生成高中数学一对一排课待确认单', status: 'AWAITING_CONFIRMATION', candidateIds: ['cand-lesson-1'] },
+        ],
+      },
+    },
+    { type: 'finish', finishReason: 'stop' },
+    '[DONE]',
+  ], true)
+  await page.locator('.agent-steps').waitFor({ state: 'visible' })
+  await page.getByRole('link', { name: /去排课日历核对/ }).waitFor({ state: 'visible' })
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: join(outputDir, '21-agent-multistep-reply-390.png') })
 
   // Contrast audit across themes A, B, C on opaque/control surfaces
   const contrastIssues = []

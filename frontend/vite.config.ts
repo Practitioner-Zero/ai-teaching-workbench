@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 
 const apiProxy = {
   '/api/agent': { target: 'http://127.0.0.1:18081', changeOrigin: true, headers: { origin: 'http://localhost:5173' } },
-  '/api': { target: 'http://127.0.0.1:18080', changeOrigin: true },
+  '/api': { target: 'http://127.0.0.1:18080', changeOrigin: true, headers: { origin: 'http://localhost:5173' } },
 }
 
 export default defineConfig({

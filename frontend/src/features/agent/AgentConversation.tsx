@@ -1,24 +1,103 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi } from '../../api/client'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowUpRight, Check, Copy, PencilLine, RotateCcw, Sparkles, Square, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi, ApiRequestError } from '../../api/client'
 import { getRequestError } from '../../api/errors'
-import { ApiRequestError } from '../../api/client'
-import type { AgentCandidate, AgentCandidateStatus, AgentChatRequest, AgentChatResponse, AgentRunIdentity, AgentRunSnapshot, AgentHistoryTurn } from '../../api/types'
+import type {
+  AgentCandidate,
+  AgentCandidateStatus,
+  AgentChatRequest,
+  AgentChatResponse,
+  AgentHistoryTurn,
+  AgentRunIdentity,
+  AgentRunSnapshot,
+} from '../../api/types'
 import { newIdempotencyKey } from '../../lib/format'
 import { CandidateCard, formatAgentAnswer } from './AgentCandidateCards'
-import { AgentDeckArt } from '../../components/GlassArtwork'
+import { AgentDeckArt, PromptThumbArt, type AgentDeckCategory, type PhotoAssetKey } from '../../components/GlassArtwork'
 import { ClarificationForm } from './ClarificationForm'
 
-type ChatMessage = UIMessage<unknown, { result: AgentChatResponse; failure: {
-  code: string; status: number; traceId: string; details?: { fieldErrors: Record<string, string> }
-} }>
+type ChatMessage = UIMessage<unknown, {
+  result: AgentChatResponse
+  failure: {
+    code: string
+    status: number
+    traceId: string
+    details?: { fieldErrors: Record<string, string> }
+  }
+}>
 type PendingQuestion = { requestId: string; questionId: string }
-const prompts = ['这周我上了多少课，绩效课酬是多少？', '帮我看下本月的义务课时和绩效课时', '明天晚上 7 点给小明排一节 90 分钟数学一对一']
+type SavedRetryTurn = {
+  requestId: string
+  message: string
+  clarification?: AgentChatRequest['clarification']
+}
+
+const PRESET_PROMPTS: ReadonlyArray<{
+  category: Exclude<AgentDeckCategory, 'all'>
+  prompt: string
+  meta: string
+  photo: PhotoAssetKey
+}> = [
+  {
+    category: 'salary',
+    prompt: '这周我上了多少课，绩效课酬是多少？',
+    meta: '课时与课酬 · 汇总本周实际授课与绩效试算',
+    photo: 'mint-water',
+  },
+  {
+    category: 'hours',
+    prompt: '帮我看下本月的义务课时和绩效课时',
+    meta: '月度进度 · 核对义务课时达标线与超额分钟',
+    photo: 'alpine-lake',
+  },
+  {
+    category: 'schedule',
+    prompt: '明天晚上 7 点给小明排一节 90 分钟数学一对一',
+    meta: '单次排课 · 自动检查学生科目与时间冲突',
+    photo: 'sky-trees',
+  },
+  {
+    category: 'schedule',
+    prompt: '从下周起每周三、周六晚上 7 点安排初二英语班课，持续 4 周',
+    meta: '周期排课 · 先生成整批预览，确认后再建课',
+    photo: 'campus-lawn',
+  },
+  {
+    category: 'hours',
+    prompt: '帮我看看最近 7 天还有哪些已结束但待记录的课程',
+    meta: '课后跟进 · 快速定位漏记的到课记录',
+    photo: 'glass-building',
+  },
+  {
+    category: 'rules',
+    prompt: '请帮我记住：周三下午固定教研不排课，补课优先安排在周日上午',
+    meta: '口头约定 · 存入规则库供后续排课参考',
+    photo: 'cool-forest',
+  },
+]
+
+const QUICK_INTENTS: ReadonlyArray<{ label: string; template: string }> = [
+  { label: '排单次课', template: '明天晚上 7 点给小明排一节 90 分钟高中数学一对一' },
+  { label: '周期排课', template: '从下周起每周六上午 10 点排一节 90 分钟数学课，连排 4 周' },
+  { label: '查待记录', template: '帮我查一下最近有哪些上完还没记录结果的课程' },
+  { label: '算本月课酬', template: '帮我核对本月的底薪状态、义务课时进度和超额绩效课酬' },
+  { label: '记口头约定', template: '请记住一条排课约定：周五晚上不排新课' },
+]
 
 function messageResult(message: ChatMessage) {
   return message.parts.find((part) => part.type === 'data-result')?.data
+}
+
+function messageText(message: ChatMessage) {
+  return message.parts
+    .filter((part): part is Extract<ChatMessage['parts'][number], { type: 'text' }> => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n')
+    .trim()
 }
 
 function isClarificationRejection(error: ApiRequestError, answering: boolean) {
@@ -33,24 +112,36 @@ function isClarificationRejection(error: ApiRequestError, answering: boolean) {
 }
 
 export function AgentConversation({ workspaceId, conversationId, history, onLockedChange, olderControl }: {
-  workspaceId: string; conversationId: string; history: AgentHistoryTurn[]
-  onLockedChange: (locked: boolean) => void; olderControl?: ReactNode
+  workspaceId: string
+  conversationId: string
+  history: AgentHistoryTurn[]
+  onLockedChange: (locked: boolean) => void
+  olderControl?: ReactNode
 }) {
   const queryClient = useQueryClient()
   const draftKey = 'teaching-workbench-agent-draft:' + workspaceId + ':' + conversationId
-  const [draft, setDraft] = useState(() => { try { return sessionStorage.getItem(draftKey) ?? '' } catch { return '' } })
-  useEffect(() => { try { if (draft) sessionStorage.setItem(draftKey, draft); else sessionStorage.removeItem(draftKey) } catch { /* Draft stays in the current page. */ } }, [draft, draftKey])
+  const retryStorageKey = 'teaching-workbench-agent-retry:' + workspaceId + ':' + conversationId
+  const [draft, setDraft] = useState(() => {
+    try { return sessionStorage.getItem(draftKey) ?? '' } catch { return '' }
+  })
+  useEffect(() => {
+    try {
+      if (draft) sessionStorage.setItem(draftKey, draft)
+      else sessionStorage.removeItem(draftKey)
+    } catch { /* Draft stays in the current page. */ }
+  }, [draft, draftKey])
+
+  const [presetCategory, setPresetCategory] = useState<AgentDeckCategory>('all')
+  const [copiedId, setCopiedId] = useState<string>()
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
   const [resumable, setResumable] = useState(false)
   const [hasNewReply, setHasNewReply] = useState(false)
   const [initialMessageIds] = useState(() => new Set(historyMessages(history).map((message) => message.id)))
-  // Accepted means the server returned a complete result for that answer; it clears its draft.
   const [acceptedQuestions, setAcceptedQuestions] = useState<Set<string>>(() => {
-    const completed = history.filter(turn => turn.response)
-    return new Set(completed.slice(1).flatMap(turn => turn.response?.clarification ? [turn.response.clarification.questionId] : []))
+    const completed = history.filter((turn) => turn.response)
+    return new Set(completed.slice(1).flatMap((turn) => turn.response?.clarification ? [turn.response.clarification.questionId] : []))
   })
-  // Closed means this question can no longer be answered (expired or replaced); its draft stays.
   const [closedQuestions, setClosedQuestions] = useState<Set<string>>(() => new Set())
   const streamFailure = useRef<ApiRequestError | undefined>(undefined)
   const preflightFailure = useRef<ApiRequestError | undefined>(undefined)
@@ -58,9 +149,19 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const storageKey = 'teaching-workbench-agent-run:' + workspaceId + ':' + conversationId
   const questionStorageKey = 'teaching-workbench-agent-question:' + workspaceId + ':' + conversationId
   const pendingQuestion = useRef<PendingQuestion | undefined>(readPendingQuestion(questionStorageKey))
-  const identity = useRef<AgentRunIdentity | undefined>(readRunIdentity(storageKey, workspaceId, conversationId)
-    ?? readRunIdentity('teaching-workbench-agent-run:' + workspaceId, workspaceId, conversationId)
-    ?? (history[0]?.state === 'RUNNING' ? { workspaceId, conversationId, requestId: history[0].requestId } : undefined))
+  const identity = useRef<AgentRunIdentity | undefined>(
+    readRunIdentity(storageKey, workspaceId, conversationId)
+      ?? readRunIdentity('teaching-workbench-agent-run:' + workspaceId, workspaceId, conversationId)
+      ?? (history[0]?.state === 'RUNNING' ? { workspaceId, conversationId, requestId: history[0].requestId } : undefined),
+  )
+  const [retryTurn, setRetryTurn] = useState<SavedRetryTurn | undefined>(() =>
+    readSavedRetry(retryStorageKey)
+      ?? (history[0] && history[0].state !== 'COMPLETED' && history[0].message
+        ? { requestId: history[0].requestId, message: history[0].message }
+        : undefined),
+  )
+  const pendingRetryAfterCancel = useRef(false)
+
   const [runState, setRunState] = useState<AgentRunSnapshot['state'] | undefined>(() => identity.current ? 'UNKNOWN' : undefined)
   const checkingRef = useRef(false)
   const recoveringStream = useRef(false)
@@ -72,17 +173,22 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const prependPosition = useRef<{ height: number; top: number } | undefined>(undefined)
   const nearBottom = useRef(true)
   const submitting = useRef(false)
+
   useEffect(() => {
     if (!draft && composer.current) composer.current.style.height = ''
   }, [draft])
+
   const transport = useMemo(() => new DefaultChatTransport<ChatMessage>({
     api: agentStreamUrl,
     credentials: 'include',
     headers: { 'X-Requested-With': 'XMLHttpRequest' },
     fetch: async (input, init) => {
-      try { return await agentStreamFetch(input, init) } catch (cause) {
-        if (cause instanceof ApiRequestError && isClarificationRejection(cause, !!request.current?.clarification))
+      try {
+        return await agentStreamFetch(input, init)
+      } catch (cause) {
+        if (cause instanceof ApiRequestError && isClarificationRejection(cause, !!request.current?.clarification)) {
           preflightFailure.current = cause
+        }
         throw cause
       }
     },
@@ -91,6 +197,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       return { body: request.current }
     },
   }), [])
+
   const { messages, setMessages, sendMessage, stop, status } = useChat<ChatMessage>({
     id: conversationId,
     messages: historyMessages(history),
@@ -109,46 +216,80 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     onError: (cause) => {
       if (recoveringStream.current || lifecycle.current?.signal.aborted) return
       if (preflightFailure.current) { rejectClarification(); return }
-      setRunState('UNKNOWN'); setError(getRequestError(streamFailure.current ?? cause).message)
+      setRunState('UNKNOWN')
+      setError(getRequestError(streamFailure.current ?? cause).message)
     },
     onFinish: ({ message: reply, isAbort, isError, isDisconnect }) => {
       if (isAbort || recoveringStream.current || lifecycle.current?.signal.aborted) return
       if (preflightFailure.current) { rejectClarification(); return }
       if (!isError && !isDisconnect && messageResult(reply)) {
-        acceptClarification();
+        acceptClarification()
         setAcceptedQuestionsForNext(reply)
-        setRunState('COMPLETED'); setError(''); refreshConversationList()
+        setRunState('COMPLETED')
+        setError('')
+        clearSavedRetry()
+        refreshConversationList()
+      } else {
+        setRunState('UNKNOWN')
+        setError(streamFailure.current
+          ? getRequestError(streamFailure.current).message
+          : '这次回复没有完整送达，已收到的内容已保留。请先核对结果，或中止后重新生成。')
       }
-      else { setRunState('UNKNOWN'); setError(streamFailure.current ? getRequestError(streamFailure.current).message : '这次回复没有完整送达，已收到的内容已保留。请先核对结果，不用重复发送。') }
     },
   })
+
   const busy = status === 'submitted' || status === 'streaming'
   const unresolved = runState === 'RUNNING' || runState === 'STOPPING' || runState === 'UNKNOWN'
   const blocked = busy || checking || unresolved
-  function refreshConversationList() { void queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'agent-conversations'] }) }
-  useEffect(() => { onLockedChange(blocked); return () => onLockedChange(false) }, [blocked, onLockedChange])
+
+  function saveRetryTurn(next: SavedRetryTurn) {
+    setRetryTurn(next)
+    try { sessionStorage.setItem(retryStorageKey, JSON.stringify(next)) } catch { /* In-memory state remains active. */ }
+  }
+
+  function clearSavedRetry() {
+    setRetryTurn(undefined)
+    try { sessionStorage.removeItem(retryStorageKey) } catch { /* Ignore storage errors. */ }
+  }
+
+  function refreshConversationList() {
+    void queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'agent-conversations'] })
+  }
+
   useEffect(() => {
-    setMessages(current => {
-      const known = new Set(current.map(message => message.id))
-      const missing = history.filter(turn => !known.has('user:' + turn.requestId))
+    onLockedChange(blocked)
+    return () => onLockedChange(false)
+  }, [blocked, onLockedChange])
+
+  useEffect(() => {
+    setMessages((current) => {
+      const known = new Set(current.map((message) => message.id))
+      const missing = history.filter((turn) => !known.has('user:' + turn.requestId))
       if (missing.length && transcript.current && !nearBottom.current) {
         prependPosition.current = { height: transcript.current.scrollHeight, top: transcript.current.scrollTop }
       }
       return missing.length ? [...historyMessages(missing), ...current] : current
     })
   }, [history, setMessages])
+
   const latestQuestion = [...messages].reverse().map(messageResult).find(Boolean)?.clarification
   const approvalContinuation = useRef<(candidateId: string) => void>(() => {})
   useLayoutEffect(() => {
     approvalContinuation.current = (candidateId) => {
-      if (!latestQuestion || latestQuestion.fields.length !== 1 || lifecycle.current?.signal.aborted ||
-        acceptedQuestions.has(latestQuestion.questionId) || closedQuestions.has(latestQuestion.questionId)) return
+      if (
+        !latestQuestion ||
+        latestQuestion.fields.length !== 1 ||
+        lifecycle.current?.signal.aborted ||
+        acceptedQuestions.has(latestQuestion.questionId) ||
+        closedQuestions.has(latestQuestion.questionId)
+      ) return
       const [field] = latestQuestion.fields
       if (field.studentResolution?.type === 'WAIT_FOR_STUDENT' && field.studentResolution.candidateId === candidateId) {
         void ask('学生已确认，继续原来的排课。', { questionId: latestQuestion.questionId, values: { [field.id]: 'CONTINUE' } }, true)
       }
     }
   })
+
   const runStatusMessage = checking
     ? '正在核对处理状态…'
     : runState === 'STOPPING'
@@ -156,33 +297,38 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       : status === 'submitted'
         ? '正在理解你的需求…'
         : runState === 'UNKNOWN'
-          ? '这次结果还没确认，可以先核对已有安排。'
+          ? '暂时无法确认是否结束。请先核对结果，避免重复安排。'
           : runState === 'CANCELLED'
-            ? '这次回复已停止，已经收到的内容仍然保留。'
-            : ''
+            ? '本次回复已停止，已收到的内容已保留，待确认操作没有自动执行。'
+            : runState === 'COMPLETED' && messages.length > 0 && !busy
+              ? '回复已完成，请查看各项处理结果。'
+              : ''
+
   function acceptClarification(questionId = request.current?.clarification?.questionId ?? answeredQuestionId()) {
     if (questionId) setAcceptedQuestions((current) => new Set([...current, questionId]))
   }
+
   function answeredQuestionId() {
     const saved = pendingQuestion.current
     return saved && saved.requestId === identity.current?.requestId ? saved.questionId : undefined
   }
-  /** A complete result may itself raise a follow-up question; only a superseded one is closed. */
+
   function setAcceptedQuestionsForNext(reply: ChatMessage) {
     const answered = request.current?.clarification?.questionId
     const next = messageResult(reply)?.clarification?.questionId
     if (answered && next && answered !== next) setClosedQuestions((current) => new Set([...current, answered]))
   }
+
   function rejectClarification() {
     const failure = preflightFailure.current!
     setRunState('FAILED')
     setError(getRequestError(failure).message)
     const fields = failure.details?.fieldErrors
     setRejectedFields(fields && typeof fields === 'object' ? Object.keys(fields) : [])
-    // Expiry disables the form but keeps the stored draft so the user can reuse it.
     const questionId = request.current?.clarification?.questionId
-    if (failure.code === 'AGENT_CLARIFICATION_EXPIRED' && questionId)
+    if (failure.code === 'AGENT_CLARIFICATION_EXPIRED' && questionId) {
       setClosedQuestions((current) => new Set([...current, questionId]))
+    }
     identity.current = undefined
     pendingQuestion.current = undefined
     try {
@@ -190,83 +336,129 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       sessionStorage.removeItem(questionStorageKey)
     } catch { /* Current tab can still retry. */ }
   }
+
+  const messagesCountRef = useRef(messages.length)
+  messagesCountRef.current = messages.length
+
   useLayoutEffect(() => {
     const panel = transcript.current
     if (!panel) return
+    if (messages.length === 0) {
+      panel.scrollTop = 0
+      return
+    }
     if (prependPosition.current) {
       panel.scrollTop = prependPosition.current.top + panel.scrollHeight - prependPosition.current.height
       prependPosition.current = undefined
-    } else if (nearBottom.current) panel.scrollTop = panel.scrollHeight
-    else setHasNewReply(true)
-  }, [messages, status])
+    } else if (nearBottom.current) {
+      panel.scrollTop = panel.scrollHeight
+    } else {
+      setHasNewReply(true)
+    }
+  }, [messages, status, runState])
+
   useLayoutEffect(() => {
     const panel = transcript.current
     const content = transcriptContent.current
     if (!panel || !content) return
     let frame = 0
     let height = content.getBoundingClientRect().height
-    // Candidate updates and expanded forms can resize without a new chat message.
     const observer = new ResizeObserver(() => {
       const nextHeight = content.getBoundingClientRect().height
+      if (messagesCountRef.current === 0) {
+        height = nextHeight
+        return
+      }
       if (!nearBottom.current && nextHeight > height) setHasNewReply(true)
       height = nextHeight
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        if (nearBottom.current) panel.scrollTop = panel.scrollHeight
+        if (nearBottom.current && messagesCountRef.current > 0) panel.scrollTop = panel.scrollHeight
       })
     })
     observer.observe(content)
     observer.observe(panel)
-    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [])
+
   useEffect(() => {
     const panel = transcript.current
     if (!panel) return
-    // A shrinking viewport raises the maximum scroll offset; keep following only if the reader was at the bottom.
     const keepFollowing = () => {
-      if (!nearBottom.current) return
+      if (!nearBottom.current || messagesCountRef.current === 0) return
       requestAnimationFrame(() => { panel.scrollTop = panel.scrollHeight })
     }
     window.addEventListener('resize', keepFollowing)
     window.visualViewport?.addEventListener('resize', keepFollowing)
     return () => {
       window.removeEventListener('resize', keepFollowing)
-      window.visualViewport?.removeEventListener('resize', keepFollowing)
+      window.visualViewport?.addEventListener('resize', keepFollowing)
     }
   }, [])
+
   useEffect(() => {
     const controller = new AbortController()
     lifecycle.current = controller
-    return () => { controller.abort(); void stop() }
+    return () => {
+      controller.abort()
+      void stop()
+    }
   }, [stop])
+
   useEffect(() => {
     if (!identity.current) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => void recover(false, controller.signal), 0)
-    return () => { window.clearTimeout(timer); controller.abort() }
-    // A restored identity is checked once per mounted conversation.
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
   useEffect(() => {
     if (busy || checking || (runState !== 'RUNNING' && runState !== 'STOPPING')) return
-    const timer = window.setTimeout(() => void recover(), 2500)
+    const delay = runState === 'STOPPING' ? 700 : 2200
+    const timer = window.setTimeout(() => void recover(), delay)
     return () => window.clearTimeout(timer)
-    // Recovery reads a snapshot only; it never submits the original action again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, checking, runState])
+
+  // If the user clicked "中止并重试", fire the fresh retry as soon as server cancellation settles.
+  useEffect(() => {
+    if (!pendingRetryAfterCancel.current || blocked) return
+    if (runState === 'CANCELLED' || runState === 'FAILED' || runState === 'NOT_FOUND') {
+      pendingRetryAfterCancel.current = false
+      void retryLastTurn()
+    } else if (runState === 'COMPLETED') {
+      pendingRetryAfterCancel.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocked, runState])
 
   async function ask(text: string, clarification?: AgentChatRequest['clarification'], keepDraft = false) {
     const value = text.trim()
     if (!value || blocked || submitting.current || checkingRef.current) return
     submitting.current = true
-    request.current = { workspaceId, conversationId, requestId: newIdempotencyKey(), message: value, ...(clarification ? { clarification } : {}) }
-    identity.current = { workspaceId, conversationId, requestId: request.current.requestId }
-    try { sessionStorage.setItem(storageKey, JSON.stringify(identity.current)) } catch { /* Storage may be disabled; current-tab recovery remains available. */ }
+    const nextRequestId = newIdempotencyKey()
+    request.current = {
+      workspaceId,
+      conversationId,
+      requestId: nextRequestId,
+      message: value,
+      ...(clarification ? { clarification } : {}),
+    }
+    identity.current = { workspaceId, conversationId, requestId: nextRequestId }
+    saveRetryTurn({ requestId: nextRequestId, message: value, clarification })
+    try { sessionStorage.setItem(storageKey, JSON.stringify(identity.current)) } catch { /* Current-tab recovery remains available. */ }
     try {
-      if (clarification) sessionStorage.setItem(questionStorageKey, JSON.stringify({ requestId: request.current.requestId, questionId: clarification.questionId }))
+      if (clarification) sessionStorage.setItem(questionStorageKey, JSON.stringify({ requestId: nextRequestId, questionId: clarification.questionId }))
       else sessionStorage.removeItem(questionStorageKey)
     } catch { /* Current-tab recovery keeps the same reference. */ }
-    pendingQuestion.current = clarification ? { requestId: request.current.requestId, questionId: clarification.questionId } : undefined
+    pendingQuestion.current = clarification ? { requestId: nextRequestId, questionId: clarification.questionId } : undefined
     setError('')
     streamFailure.current = undefined
     preflightFailure.current = undefined
@@ -275,8 +467,13 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     setResumable(false)
     if (!keepDraft) setDraft('')
     nearBottom.current = true
-    try { await sendMessage({ id: 'user:' + request.current.requestId, role: 'user', parts: [{ type: 'text', text: value }] }) } finally { submitting.current = false }
+    try {
+      await sendMessage({ id: 'user:' + nextRequestId, role: 'user', parts: [{ type: 'text', text: value }] })
+    } finally {
+      submitting.current = false
+    }
   }
+
   async function recover(cancel = false, signal?: AbortSignal, resume = false) {
     const target = identity.current
     if (!target || checkingRef.current) return
@@ -300,22 +497,28 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       if (signal?.aborted || mountedSignal?.aborted || identity.current?.requestId !== target.requestId) return
       if (snapshot.state === 'COMPLETED') {
         if (!snapshot.response) throw new Error('Missing recovered response')
-        // The answer counts as accepted only after a validated result exists.
         acceptClarification(answeredQuestionId())
         const result = snapshot.response
         setMessages((current) => {
           const userIndex = current.findIndex((message) => message.id === 'user:' + target.requestId)
-          return [...current.filter((message, index) => message.id !== 'recovered:' + target.requestId && (userIndex < 0 || index <= userIndex || message.role !== 'assistant')), {
-          id: 'recovered:' + target.requestId, role: 'assistant',
-          parts: [{ type: 'text', text: result.answer }, { type: 'data-result', data: result }],
-          }]
+          return [
+            ...current.filter((message, index) => message.id !== 'recovered:' + target.requestId && (userIndex < 0 || index <= userIndex || message.role !== 'assistant')),
+            {
+              id: 'recovered:' + target.requestId,
+              role: 'assistant',
+              parts: [{ type: 'text', text: result.answer }, { type: 'data-result', data: result }],
+            },
+          ]
         })
+        clearSavedRetry()
       }
-      setRunState(snapshot.state)
+      const normalizedState = cancel && snapshot.state === 'NOT_FOUND' ? 'CANCELLED' : snapshot.state
+      setRunState(normalizedState)
       setResumable(snapshot.resumable === true)
       refreshConversationList()
       setError('')
     } catch (cause) {
+      pendingRetryAfterCancel.current = false
       if (!signal?.aborted && !mountedSignal?.aborted && identity.current?.requestId === target.requestId) {
         setRunState('UNKNOWN')
         setError(getRequestError(cause).message)
@@ -325,71 +528,518 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       if (!mountedSignal?.aborted) setChecking(false)
     }
   }
-  function submit(event: FormEvent) { event.preventDefault(); void ask(draft) }
-  return <section className="agent-conversation" aria-label="教学助手对话">
-    <div className="agent-transcript" ref={transcript} aria-label="会话记录" onWheel={(event) => {
-      // Stop following as soon as the reader scrolls upward; the next onScroll keeps the final position authoritative.
-      if (event.deltaY < 0) nearBottom.current = false
-    }} onScroll={() => {
-      const panel = transcript.current
-      if (!panel) return
-      nearBottom.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
-      if (nearBottom.current) setHasNewReply(false)
-    }}>
-      <div className="agent-transcript-content" ref={transcriptContent}>
-      {olderControl}
-      {!messages.length && <section className="agent-hero">
-        <AgentDeckArt />
-        <div className="agent-hero-copy"><h2>今天想先处理什么？</h2><p>排课、查课时、核对课酬都可以。涉及修改时，我会先请你确认。</p></div>
-      </section>}
-      {messages.map((entry) => {
-        const result = messageResult(entry)
-        const candidates = result?.candidates ?? (result?.candidate ? [result.candidate] : [])
-        const animateText = entry.role === 'assistant' && !initialMessageIds.has(entry.id)
-        return <article className="agent-turn" key={entry.id}>
-          <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
-            {entry.parts.map((part, index) => part.type === 'text' ? <TypewriterMarkdown key={index} text={part.text} animate={animateText} /> : null)}
-          </div>
-          {candidates.map((item) => <CandidateAction key={item.id} candidate={item} workspaceId={workspaceId} disabled={blocked}
-            onExecuted={(candidateId) => approvalContinuation.current(candidateId)} />)}
-          {!!result?.knowledgeSources?.length && <details className="agent-knowledge-sources">
-            <summary>查看规则参考 · {result.knowledgeSources.length} 条</summary>
-            <p>这些是回复当时检索的参考，规则可能已更新。涉及课时和课酬，请以工作台确认的记录为准。</p>
-            {result.knowledgeSources.map((source) => <section key={source.ruleId}>
-              <b>{source.title}</b><p>{source.content}</p>
-              <small>规则更新时间：{new Date(source.updatedAt).toLocaleString('zh-CN')} · 检索时间：{new Date(source.retrievedAt).toLocaleString('zh-CN')}</small>
-            </section>)}
-          </details>}
-          {result?.notices?.map((code) => <p className="agent-safety-note" role="status" key={code}>{code === 'MEMORY_READ_UNAVAILABLE' ? '暂时没能找回之前的对话和表达偏好，本次仅参考当前可用内容。' : '这次对话暂时没能保存，重新打开后可能需要补充说明。'}</p>)}
-          {result?.clarification && <ClarificationForm key={result.clarification.questionId} question={result.clarification}
-            draftKey={'teaching-workbench-agent-clarification:' + workspaceId + ':' + conversationId + ':' + result.clarification.questionId}
-            accepted={acceptedQuestions.has(result.clarification.questionId)}
-            rejected={request.current?.clarification?.questionId === result.clarification.questionId ? rejectedFields : undefined}
-            disabled={blocked || acceptedQuestions.has(result.clarification.questionId) || closedQuestions.has(result.clarification.questionId) || latestQuestion?.questionId !== result.clarification.questionId}
-            onReply={(values) => void ask('已补充所选信息，请继续处理原来的完整需求。', { questionId: result.clarification!.questionId, values })} />}
-        </article>
-      })}
-      {error && <div className="agent-message error" role="alert"><b>这次没有完整完成</b><span>{error}</span></div>}
-      {identity.current && !busy && <button className="secondary-button" type="button" disabled={checking} onClick={() => void recover()}>核对并找回结果</button>}
-      {resumable && !busy && <button className="primary-button" type="button" disabled={checking} onClick={() => void recover(false, undefined, true)}>从上次进度继续</button>}
-      {!messages.length && <section className="agent-suggestions" aria-label="示例提问"><small>快捷提问</small><div>{prompts.map((prompt) => <button key={prompt} type="button" onClick={() => void ask(prompt)} disabled={blocked}>{prompt}</button>)}</div></section>}
+
+  function fillComposerWithText(value: string) {
+    setDraft(value)
+    requestAnimationFrame(() => {
+      const el = composer.current
+      if (!el) return
+      el.focus()
+      el.style.height = 'auto'
+      el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+      el.setSelectionRange(value.length, value.length)
+    })
+  }
+
+  async function retryLastTurn() {
+    if (!retryTurn || blocked) return
+    const canReuseClarification = retryTurn.clarification
+      && latestQuestion?.questionId === retryTurn.clarification.questionId
+      && !acceptedQuestions.has(retryTurn.clarification.questionId)
+      && !closedQuestions.has(retryTurn.clarification.questionId)
+    await ask(retryTurn.message, canReuseClarification ? retryTurn.clarification : undefined)
+  }
+
+  async function cancelAndRetry() {
+    if (checking) return
+    pendingRetryAfterCancel.current = true
+    await recover(true)
+  }
+
+  async function copyMessage(id: string, text: string) {
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(id)
+      window.setTimeout(() => setCopiedId((current) => (current === id ? undefined : current)), 1800)
+    } catch { /* Clipboard permission denied; keep quiet. */ }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void ask(draft)
+  }
+
+  const visiblePresets = useMemo(
+    () => (presetCategory === 'all' ? PRESET_PROMPTS : PRESET_PROMPTS.filter((item) => item.category === presetCategory)),
+    [presetCategory],
+  )
+
+  const lastMessage = messages[messages.length - 1]
+  const showThinkingBubble = (busy || runState === 'STOPPING') && lastMessage?.role === 'user'
+  const showInterruptedNote = !busy && (runState === 'CANCELLED' || runState === 'NOT_FOUND') && lastMessage?.role === 'user'
+  const canDirectRetry = !blocked && Boolean(retryTurn?.message) && (runState === 'CANCELLED' || runState === 'FAILED' || runState === 'NOT_FOUND')
+
+  const latestCompletedTurn = !blocked && lastMessage?.role === 'assistant' ? messageResult(lastMessage) : undefined
+  const latestUserText = useMemo(() => {
+    for (let idx = messages.length - 1; idx >= 0; idx--) {
+      if (messages[idx].role === 'user') return messageText(messages[idx])
+    }
+    return ''
+  }, [messages])
+
+  return (
+    <section className="agent-conversation" aria-label="教学助手对话">
+      <div
+        className="agent-transcript"
+        ref={transcript}
+        aria-label="会话记录"
+        onWheel={(event) => {
+          if (event.deltaY < 0) nearBottom.current = false
+        }}
+        onScroll={() => {
+          const panel = transcript.current
+          if (!panel) return
+          nearBottom.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
+          if (nearBottom.current) setHasNewReply(false)
+        }}
+      >
+        <div className="agent-transcript-content" ref={transcriptContent}>
+          {olderControl}
+
+          {!messages.length && (
+            <div className="agent-empty-stage">
+              <section className="agent-hero">
+                <AgentDeckArt activeCategory={presetCategory} onSelectCategory={setPresetCategory} />
+              </section>
+              <section className="agent-suggestions agent-preset-sheet" aria-label="示例提问">
+                <div className="agent-preset-sheet-top">
+                  <span>{visiblePresets.length} 个常用指令</span>
+                  <i className="glass-sheet-pill" aria-hidden="true" />
+                  <span>确认后生效</span>
+                </div>
+                <div className="agent-preset-tabs" role="tablist" aria-label="提问分类">
+                  {([
+                    ['all', `全部 ${PRESET_PROMPTS.length}`],
+                    ['schedule', '排课'],
+                    ['hours', '课时'],
+                    ['salary', '课酬'],
+                    ['rules', '约定'],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={presetCategory === key}
+                      className={`agent-preset-tab${presetCategory === key ? ' is-active' : ''}`}
+                      onClick={() => setPresetCategory(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="agent-preset-list">
+                  {visiblePresets.map((item) => (
+                    <div className="agent-preset-row" key={item.prompt}>
+                      <button
+                        className="agent-preset-main"
+                        type="button"
+                        disabled={blocked}
+                        onClick={() => void ask(item.prompt)}
+                      >
+                        <PromptThumbArt photo={item.photo} />
+                        <span className="agent-preset-copy">
+                          <b>{item.prompt}</b>
+                          <small>{item.meta}</small>
+                        </span>
+                      </button>
+                      <button
+                        className="agent-preset-fill"
+                        type="button"
+                        disabled={blocked}
+                        aria-label={`填入编辑：${item.prompt}`}
+                        title="填入输入框修改"
+                        onClick={() => fillComposerWithText(item.prompt)}
+                      >
+                        <PencilLine size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {messages.map((entry, messageIndex) => {
+            const result = messageResult(entry)
+            const candidates = result?.candidates ?? (result?.candidate ? [result.candidate] : [])
+            const animateText = entry.role === 'assistant' && !initialMessageIds.has(entry.id)
+            const plainText = messageText(entry)
+            const isLastAssistant = entry.role === 'assistant' && messageIndex === messages.length - 1
+            const canRegenerateCompleted = isLastAssistant && !blocked && Boolean(latestUserText) && candidates.length === 0 && !result?.clarification
+
+            return (
+              <article className="agent-turn" key={entry.id}>
+                <div className={`agent-turn-meta${entry.role === 'user' ? ' is-user' : ''}`}>
+                  {entry.role === 'assistant' && <i className="agent-role-dot" aria-hidden="true" />}
+                  <span>{entry.role === 'user' ? '我的提问' : '教学助手'}</span>
+                  {!!candidates.length && <span>· 待确认 {candidates.length} 项</span>}
+                </div>
+
+                <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
+                  {entry.parts.map((part, index) => (
+                    part.type === 'text' ? <TypewriterMarkdown key={index} text={part.text} animate={animateText} /> : null
+                  ))}
+                </div>
+
+                {plainText && (
+                  <div className={`agent-bubble-tools${entry.role === 'user' ? ' is-user' : ''}`}>
+                    {entry.role === 'user' ? (
+                      <button
+                        type="button"
+                        className="agent-tool-chip"
+                        disabled={blocked}
+                        onClick={() => fillComposerWithText(plainText)}
+                      >
+                        <PencilLine size={12} aria-hidden="true" />
+                        <span>改写重发</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="agent-tool-chip"
+                          onClick={() => void copyMessage(entry.id, plainText)}
+                        >
+                          {copiedId === entry.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                          <span>{copiedId === entry.id ? '已复制' : '复制'}</span>
+                        </button>
+                        {canRegenerateCompleted && (
+                          <button
+                            type="button"
+                            className="agent-tool-chip"
+                            onClick={() => void ask(latestUserText)}
+                          >
+                            <RotateCcw size={12} aria-hidden="true" />
+                            <span>重新回答</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {!!result?.steps?.length && (
+                  <AgentStepsList steps={result.steps} candidates={candidates} workspaceId={workspaceId} />
+                )}
+
+                {candidates.map((item) => (
+                  <CandidateAction
+                    key={item.id}
+                    candidate={item}
+                    workspaceId={workspaceId}
+                    disabled={blocked}
+                    onExecuted={(candidateId) => approvalContinuation.current(candidateId)}
+                  />
+                ))}
+
+                {!!result?.knowledgeSources?.length && (
+                  <details className="agent-knowledge-sources">
+                    <summary>查看规则参考 · {result.knowledgeSources.length} 条</summary>
+                    <p>这些是回复当时检索的参考，规则可能已更新。涉及课时和课酬，请以工作台确认的记录为准。</p>
+                    {result.knowledgeSources.map((source) => (
+                      <section key={source.ruleId}>
+                        <b>{source.title}</b>
+                        <p>{source.content}</p>
+                        <small>规则更新时间：{new Date(source.updatedAt).toLocaleString('zh-CN')} · 检索时间：{new Date(source.retrievedAt).toLocaleString('zh-CN')}</small>
+                      </section>
+                    ))}
+                  </details>
+                )}
+
+                {result?.notices?.map((code) => (
+                  <p className="agent-safety-note" role="status" key={code}>
+                    {code === 'MEMORY_READ_UNAVAILABLE'
+                      ? '暂时没能找回之前的对话和表达偏好，本次仅参考当前可用内容。'
+                      : '这次对话暂时没能保存，重新打开后可能需要补充说明。'}
+                  </p>
+                ))}
+
+                {result?.clarification && (
+                  <ClarificationForm
+                    key={result.clarification.questionId}
+                    question={result.clarification}
+                    draftKey={'teaching-workbench-agent-clarification:' + workspaceId + ':' + conversationId + ':' + result.clarification.questionId}
+                    accepted={acceptedQuestions.has(result.clarification.questionId)}
+                    rejected={request.current?.clarification?.questionId === result.clarification.questionId ? rejectedFields : undefined}
+                    disabled={blocked || acceptedQuestions.has(result.clarification.questionId) || closedQuestions.has(result.clarification.questionId) || latestQuestion?.questionId !== result.clarification.questionId}
+                    onReply={(values) => void ask('已补充所选信息，请继续处理原来的完整需求。', { questionId: result.clarification!.questionId, values })}
+                  />
+                )}
+              </article>
+            )
+          })}
+
+          {showThinkingBubble && (
+            <div className="agent-thinking-card" role="status">
+              <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+              <span>{runState === 'STOPPING' ? '正在安全停止回复…' : '正在理解需求并核对工作区安排…'}</span>
+            </div>
+          )}
+
+          {showInterruptedNote && (
+            <div className="agent-interrupted-note" role="status">
+              本次生成已中断，未自动执行任何排课或课酬修改。你可以直接重新生成，或放回输入框修改后再发。
+            </div>
+          )}
+
+          {error && (
+            <div className="agent-message error" role="alert">
+              <b>这次没有完整完成</b>
+              <span>{error}</span>
+            </div>
+          )}
+
+          {((identity.current && runState !== 'COMPLETED' && !busy) || canDirectRetry || (resumable && !busy)) ? (
+            <div className="agent-recovery-bar" aria-label="对话恢复与重试">
+              <span>
+                {runState === 'UNKNOWN'
+                  ? '进度尚未确认：可先安全核对结果，或中止当前轮次后重新生成'
+                  : runState === 'CANCELLED' || runState === 'NOT_FOUND'
+                    ? '本次回复已中断，可一键重试原提问或修改后再发'
+                    : runState === 'FAILED'
+                      ? '处理未完成，可一键重试或调整描述后再发'
+                      : '可重新核对刚才的处理状态'}
+              </span>
+              <div className="agent-recovery-actions">
+                {identity.current && !busy && (
+                  <button className="secondary-button" type="button" disabled={checking} onClick={() => void recover()}>
+                    核对并找回结果
+                  </button>
+                )}
+                {resumable && !busy && (
+                  <button className="primary-button" type="button" disabled={checking} onClick={() => void recover(false, undefined, true)}>
+                    从上次进度继续
+                  </button>
+                )}
+                {runState === 'UNKNOWN' && !busy && retryTurn?.message && (
+                  <button className="primary-button" type="button" disabled={checking} onClick={() => void cancelAndRetry()}>
+                    <RotateCcw size={14} aria-hidden="true" />中止并重试
+                  </button>
+                )}
+                {canDirectRetry && (
+                  <>
+                    <button className="primary-button" type="button" onClick={() => void retryLastTurn()}>
+                      <RotateCcw size={14} aria-hidden="true" />重新生成
+                    </button>
+                    <button className="secondary-button" type="button" onClick={() => fillComposerWithText(retryTurn!.message)}>
+                      <PencilLine size={14} aria-hidden="true" />编辑重发
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {latestCompletedTurn && !latestCompletedTurn.clarification && (
+            <FollowUpChips result={latestCompletedTurn} disabled={blocked} onSelectPrompt={(prompt) => void ask(prompt)} />
+          )}
+        </div>
       </div>
+
+      <div className="agent-composer">
+        {hasNewReply && (
+          <button
+            className="secondary-button agent-new-reply"
+            type="button"
+            onClick={() => {
+              nearBottom.current = true
+              setHasNewReply(false)
+              transcript.current?.scrollTo({ top: transcript.current.scrollHeight })
+            }}
+          >
+            查看新回复 ↓
+          </button>
+        )}
+        {runStatusMessage && <p className="agent-run-status" role="status">{runStatusMessage}</p>}
+
+        {!blocked && (
+          <div className="agent-quick-intents" aria-label="快捷指令模板">
+            {QUICK_INTENTS.map((intent) => (
+              <button
+                key={intent.label}
+                type="button"
+                className="agent-intent-pill"
+                onClick={() => fillComposerWithText(intent.template)}
+              >
+                <Sparkles size={11} aria-hidden="true" />
+                <span>{intent.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <form className="agent-input-bar" onSubmit={submit}>
+          <textarea
+            ref={composer}
+            aria-label="告诉助手你的需求"
+            value={draft}
+            maxLength={1000}
+            rows={1}
+            enterKeyHint="send"
+            placeholder="说说排课、记课或课酬需求…"
+            onChange={(event) => {
+              setDraft(event.target.value)
+              event.currentTarget.style.height = 'auto'
+              event.currentTarget.style.height = Math.min(event.currentTarget.scrollHeight, 120) + 'px'
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                void ask(draft)
+              }
+            }}
+          />
+          {draft && !busy && !unresolved && (
+            <button
+              type="button"
+              className="agent-clear-draft"
+              aria-label="清空输入"
+              onClick={() => setDraft('')}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+          {busy || unresolved ? (
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={checking || runState === 'STOPPING'}
+              onClick={() => void recover(true)}
+            >
+              <Square size={12} aria-hidden="true" />停止回复
+            </button>
+          ) : (
+            <button className="primary-button" type="submit" disabled={blocked || !draft.trim()}>
+              发送
+            </button>
+          )}
+        </form>
+      </div>
+    </section>
+  )
+}
+
+function AgentStepsList({
+  steps,
+  candidates,
+  workspaceId,
+}: {
+  steps: NonNullable<AgentChatResponse['steps']>
+  candidates: AgentCandidate[]
+  workspaceId: string
+}) {
+  const knownById = useMemo(() => new Map(candidates.map((item) => [item.id, item])), [candidates])
+  const candidateList = useMemo(() => [...knownById.values()], [knownById])
+  const statusQueries = useQueries({
+    queries: candidateList.map((candidate) => candidateStatusQuery(candidate, workspaceId)),
+  })
+  const liveStatuses = useMemo(() => {
+    const map = new Map<string, AgentCandidateStatus['status']>()
+    candidateList.forEach((candidate, idx) => {
+      const data = statusQueries[idx]?.data
+      if (data) map.set(candidate.id, data.status)
+    })
+    return map
+  }, [candidateList, statusQueries])
+
+  return (
+    <ol className="agent-steps" aria-label="处理步骤">
+      {steps.map((step, index) => {
+        const knownIds = step.candidateIds.filter((id) => knownById.has(id))
+        const allKnown = step.candidateIds.length > 0 && knownIds.length === step.candidateIds.length
+        const statuses = knownIds.map((id) => liveStatuses.get(id))
+        let label = '待你确认'
+        let tone = ''
+        if (allKnown && statuses.every((s) => s === 'EXECUTED')) {
+          label = '已执行'
+          tone = ' is-done'
+        } else if (statuses.some((s) => s === 'EXECUTING')) {
+          label = '执行中'
+        } else if (allKnown && statuses.some((s) => s === 'EXPIRED')) {
+          label = '已过期'
+          tone = ' is-muted'
+        } else if (step.status === 'NEEDS_INPUT') {
+          label = '待补充'
+        } else if (step.status === 'RESULT_RETURNED') {
+          label = '已完成'
+          tone = ' is-done'
+        } else if (step.status === 'NEEDS_REVIEW') {
+          label = '需核对'
+        }
+        return (
+          <li className="agent-step" key={step.id}>
+            <span className="agent-step-index" aria-hidden="true">{index + 1}</span>
+            <span>{step.label}</span>
+            <span className={`agent-step-badge${tone}`}>{label}</span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function FollowUpChips({
+  result,
+  disabled,
+  onSelectPrompt,
+}: {
+  result: AgentChatResponse
+  disabled: boolean
+  onSelectPrompt: (prompt: string) => void
+}) {
+  const candidates = result.candidates ?? (result.candidate ? [result.candidate] : [])
+  const hasSchedule = candidates.some((c) => c.kind === 'LESSON' || c.kind === 'RECURRING' || c.kind === 'LESSON_MUTATION')
+  const hasConfirmation = candidates.some((c) => c.kind === 'CONFIRMATION')
+
+  if (hasSchedule) {
+    return (
+      <div className="agent-followup-chips" aria-label="下一步建议">
+        <Link className="agent-followup-chip is-link" to="/calendar">
+          <span>去排课日历核对</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </Link>
+        <button type="button" className="agent-followup-chip" disabled={disabled} onClick={() => onSelectPrompt('帮我看一下这周目前的全部排课安排')}>
+          查看本周排课
+        </button>
+      </div>
+    )
+  }
+
+  if (hasConfirmation) {
+    return (
+      <div className="agent-followup-chips" aria-label="下一步建议">
+        <Link className="agent-followup-chip is-link" to="/statistics">
+          <span>查看月度课酬台账</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </Link>
+        <button type="button" className="agent-followup-chip" disabled={disabled} onClick={() => onSelectPrompt('帮我看下本月的义务课时和绩效课时')}>
+          核对本月义务课时
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="agent-followup-chips" aria-label="继续追问">
+      <button type="button" className="agent-followup-chip" disabled={disabled} onClick={() => onSelectPrompt('帮我看下本月的义务课时和绩效课时')}>
+        本月义务与绩效进度
+      </button>
+      <button type="button" className="agent-followup-chip" disabled={disabled} onClick={() => onSelectPrompt('最近 7 天还有待记录结果的课吗？')}>
+        检查待记录课程
+      </button>
     </div>
-    <div className="agent-composer">
-    {hasNewReply && <button className="secondary-button agent-new-reply" type="button" onClick={() => { nearBottom.current = true; setHasNewReply(false); transcript.current?.scrollTo({ top: transcript.current.scrollHeight }) }}>查看新回复 ↓</button>}
-    {runStatusMessage && <p className="agent-run-status" role="status">{runStatusMessage}</p>}
-    <form className="agent-input-bar" onSubmit={submit}>
-      <textarea ref={composer} aria-label="告诉助手你的需求" value={draft} maxLength={1000} rows={1} enterKeyHint="send" placeholder="说说排课或课酬需求…" onChange={(event) => {
-        setDraft(event.target.value)
-        event.currentTarget.style.height = 'auto'
-        event.currentTarget.style.height = Math.min(event.currentTarget.scrollHeight, 120) + 'px'
-      }} onKeyDown={(event) => {
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void ask(draft) }
-      }} />
-      {busy || unresolved ? <button className="secondary-button" type="button" disabled={checking || runState === 'STOPPING'} onClick={() => void recover(true)}>停止回复</button> : <button className="primary-button" type="submit" disabled={blocked || !draft.trim()}>发送</button>}
-    </form>
-    </div>
-  </section>
+  )
 }
 
 /** Reveal newly received assistant text progressively without changing the stored message. */
@@ -441,34 +1091,57 @@ function TypewriterMarkdown({ text, animate }: { text: string; animate: boolean 
   }, [animate, text])
 
   if (!typing) return <div className="agent-markdown">{formatAgentAnswer(text)}</div>
-  return <div className="agent-typewriter agent-typing" data-typing="true">
-    {/* Reserve the final layout so progressive text never pushes the transcript around. */}
-    <div className="agent-typewriter-measure" aria-hidden="true">{formatAgentAnswer(text)}</div>
-    <div className="agent-markdown agent-typewriter-live">
-      {formatAgentAnswer(text.slice(0, visibleLength))}
-      <span className="agent-typing-caret" aria-hidden="true" />
+  return (
+    <div className="agent-typewriter agent-typing" data-typing="true">
+      <div className="agent-typewriter-measure" aria-hidden="true">{formatAgentAnswer(text)}</div>
+      <div className="agent-markdown agent-typewriter-live">
+        {formatAgentAnswer(text.slice(0, visibleLength))}
+        <span className="agent-typing-caret" aria-hidden="true" />
+      </div>
     </div>
-  </div>
+  )
 }
 
 function readRunIdentity(key: string, workspaceId: string, conversationId: string): AgentRunIdentity | undefined {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as AgentRunIdentity | null
-    if (saved?.workspaceId === workspaceId && saved.conversationId === conversationId && typeof saved.requestId === 'string' && /^[0-9a-f-]{36}$/i.test(saved.requestId))
+    if (
+      saved?.workspaceId === workspaceId &&
+      saved.conversationId === conversationId &&
+      typeof saved.requestId === 'string' &&
+      /^[0-9a-f-]{36}$/i.test(saved.requestId)
+    ) {
       return { workspaceId, conversationId, requestId: saved.requestId }
+    }
   } catch { /* A browser cache is not an authoritative result. */ }
 }
 
-/** Local-only marker of which question the restored run was answering. */
 function readPendingQuestion(key: string): PendingQuestion | undefined {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as PendingQuestion | null
-    if (saved && typeof saved.requestId === 'string' && typeof saved.questionId === 'string' &&
-      /^[0-9a-f-]{36}$/i.test(saved.requestId) && /^[0-9a-f-]{36}$/i.test(saved.questionId)) return saved
+    if (
+      saved &&
+      typeof saved.requestId === 'string' &&
+      typeof saved.questionId === 'string' &&
+      /^[0-9a-f-]{36}$/i.test(saved.requestId) &&
+      /^[0-9a-f-]{36}$/i.test(saved.questionId)
+    ) return saved
   } catch { /* Ignore an unreadable local marker. */ }
 }
 
-/** Status and cancel accept exactly three fields. */
+function readSavedRetry(key: string): SavedRetryTurn | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as SavedRetryTurn | null
+    if (saved && typeof saved.requestId === 'string' && typeof saved.message === 'string' && saved.message.trim()) {
+      return {
+        requestId: saved.requestId,
+        message: saved.message,
+        ...(saved.clarification ? { clarification: saved.clarification } : {}),
+      }
+    }
+  } catch { /* Ignore invalid retry draft. */ }
+}
+
 function pickRunIdentity(identity: AgentRunIdentity): AgentRunIdentity {
   return { workspaceId: identity.workspaceId, conversationId: identity.conversationId, requestId: identity.requestId }
 }
@@ -476,14 +1149,28 @@ function pickRunIdentity(identity: AgentRunIdentity): AgentRunIdentity {
 function historyMessages(history: AgentHistoryTurn[]): ChatMessage[] {
   return [...history].reverse().flatMap((turn): ChatMessage[] => [
     { id: 'user:' + turn.requestId, role: 'user', parts: [{ type: 'text', text: turn.message || '这条提问暂时无法显示。' }] },
-    { id: 'recovered:' + turn.requestId, role: 'assistant', parts: turn.response ? [
-      { type: 'text', text: turn.response.answer }, { type: 'data-result', data: turn.response },
-    ] : [{ type: 'text', text: turn.state === 'RUNNING' ? '这条需求的结果还需要核对。' : turn.state === 'FAILED' ? '这次处理没有完成，你可以核对安排后再继续。' : '这次回复暂时无法找回，课程安排请以工作台记录为准。' }] },
+    {
+      id: 'recovered:' + turn.requestId,
+      role: 'assistant',
+      parts: turn.response
+        ? [{ type: 'text', text: turn.response.answer }, { type: 'data-result', data: turn.response }]
+        : [{
+          type: 'text',
+          text: turn.state === 'RUNNING'
+            ? '这条需求的结果还需要核对。'
+            : turn.state === 'FAILED'
+              ? '这次处理没有完成，你可以点击重新生成或调整提问后再试。'
+              : '这次回复暂时无法找回，课程安排请以工作台记录为准。',
+        }],
+    },
   ])
 }
 
 function CandidateAction({ candidate, workspaceId, disabled, onExecuted }: {
-  candidate: AgentCandidate; workspaceId: string; disabled: boolean; onExecuted: (candidateId: string) => void
+  candidate: AgentCandidate
+  workspaceId: string
+  disabled: boolean
+  onExecuted: (candidateId: string) => void
 }) {
   const queryClient = useQueryClient()
   const [dismissed, setDismissed] = useState(false)
@@ -503,22 +1190,46 @@ function CandidateAction({ candidate, workspaceId, disabled, onExecuted }: {
     onSuccess: async () => {
       queryClient.setQueryData<AgentCandidateStatus>(queryKey, { id: candidate.id, kind: candidate.kind, status: 'EXECUTED', expiresAt: candidate.expiresAt })
       if (candidate.kind === 'CATALOG' && candidate.preview?.type === 'CREATE_STUDENT') onExecuted(candidate.id)
-      await Promise.all(['bootstrap', 'lessons-range', 'dashboard', 'salary-month', 'knowledge-rules'].map((key) => queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, key] })))
+      await Promise.all(
+        ['bootstrap', 'lessons-range', 'dashboard', 'salary-month', 'knowledge-rules'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, key] }),
+        ),
+      )
     },
-    onError: () => { void queryClient.invalidateQueries({ queryKey }) },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey })
+    },
   })
   if (dismissed) return <p className="agent-safety-note">已跳过这项操作，没有修改记录。</p>
-  return <div className="agent-action">
-    <fieldset className="agent-action-controls" disabled={!canExecute || mutation.isPending}>
-      <CandidateCard candidate={{ ...candidate, status: executed ? 'EXECUTED' : 'READY_FOR_CONFIRMATION' }} isPending={mutation.isPending} onExecute={() => { if (canExecute && !mutation.isPending) mutation.mutate() }} />
-    </fieldset>
-    {state.isPending && <p role="status">正在核对这项操作…</p>}
-    {state.isError && <p role="alert">暂时无法核对这项操作，请重试后再确认。<button type="button" className="text-button" disabled={state.isFetching} onClick={() => void state.refetch()}>重新核对</button></p>}
-    {state.isSuccess && expired && <p role="status">这项操作已过期，请告诉助手重新准备。</p>}
-    {state.data?.status === 'EXECUTING' && <p role="status">这项操作正在处理，请稍后核对。<button type="button" className="text-button" disabled={state.isFetching} onClick={() => void state.refetch()}>核对操作结果</button></p>}
-    {mutation.isError && <p className="field-error" role="alert">{getRequestError(mutation.error).message}</p>}
-    {!executed && state.data?.status !== 'EXECUTING' && <button type="button" className="text-button" disabled={mutation.isPending} onClick={() => setDismissed(true)}>暂不执行这项</button>}
-  </div>
+  return (
+    <div className="agent-action">
+      <fieldset className="agent-action-controls" disabled={!canExecute || mutation.isPending}>
+        <CandidateCard
+          candidate={{ ...candidate, status: executed ? 'EXECUTED' : 'READY_FOR_CONFIRMATION' }}
+          isPending={mutation.isPending}
+          onExecute={() => { if (canExecute && !mutation.isPending) mutation.mutate() }}
+        />
+      </fieldset>
+      {state.isPending && <p role="status">正在核对这项操作…</p>}
+      {state.isError && (
+        <p role="alert">
+          暂时无法核对这项操作，请重试后再确认。
+          <button type="button" className="text-button" disabled={state.isFetching} onClick={() => void state.refetch()}>重新核对</button>
+        </p>
+      )}
+      {state.isSuccess && expired && <p role="status">这项操作已过期，请告诉助手重新准备。</p>}
+      {state.data?.status === 'EXECUTING' && (
+        <p role="status">
+          这项操作正在处理，请稍后核对。
+          <button type="button" className="text-button" disabled={state.isFetching} onClick={() => void state.refetch()}>核对操作结果</button>
+        </p>
+      )}
+      {mutation.isError && <p className="field-error" role="alert">{getRequestError(mutation.error).message}</p>}
+      {!executed && state.data?.status !== 'EXECUTING' && (
+        <button type="button" className="text-button" disabled={mutation.isPending} onClick={() => setDismissed(true)}>暂不执行这项</button>
+      )}
+    </div>
+  )
 }
 
 function useExpired(expiresAt: string) {
@@ -539,8 +1250,11 @@ function candidateStatusQuery(candidate: Pick<AgentCandidate, 'id' | 'kind'>, wo
     queryKey: ['workspace', workspaceId, 'agent-candidate-status', candidate.id],
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const result = await agentCandidateApi.status(workspaceId, candidate.id, signal)
-      if (result.id !== candidate.id || result.kind !== candidate.kind ||
-        !['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED'].includes(result.status)) throw new Error('Invalid candidate state')
+      if (
+        result.id !== candidate.id ||
+        result.kind !== candidate.kind ||
+        !['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED'].includes(result.status)
+      ) throw new Error('Invalid candidate state')
       return result
     },
     retry: false,
@@ -562,4 +1276,3 @@ async function executeCandidate(workspaceId: string, candidate: AgentCandidate) 
     case 'LESSON_MUTATION': return agentCandidateApi.executeLessonMutation(workspaceId, candidate.id)
   }
 }
-

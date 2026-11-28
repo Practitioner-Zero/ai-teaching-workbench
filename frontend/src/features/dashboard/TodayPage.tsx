@@ -8,6 +8,7 @@ import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
 import type { LessonView } from '../../api/types'
 import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStates'
+import { PhotoKnockoutHero } from '../../components/GlassArtwork'
 import { LessonCard } from '../../components/LessonCard'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
 import { addDays, dateKeyFromInstant, dateKeyInTimeZone, dateSpanToInstants, dayNumber, formatCompactMinutes, formatCurrencyFen, formatDateHeading, formatTime } from '../../lib/format'
@@ -78,22 +79,32 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
     setCreateOpen(true)
   }
 
+  const weekdayCodes = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const
+  const weekdayCode = weekdayCodes[new Date(`${date}T12:00:00Z`).getUTCDay()]
+
   return (
     <>
       <header className="today-hero-card">
         <div className="today-hero-kicker">
           <span>TODAY / SCHEDULE</span>
-          <span>{date.slice(0, 7).replace('-', ' . ')}</span>
+          <span>01 / 03</span>
         </div>
         <div className="today-hero-stage">
-          <div className="today-hero-date-wrap">
-            <time dateTime={date} className="today-display-date" aria-label={formatDateHeading(date)}>{dayNumber(date)}</time>
-            <div className="today-hero-copy">
+          <div className="today-hero-knockout-wrap">
+            <time dateTime={date} className="today-knockout-link" aria-label={formatDateHeading(date)}>
+              <PhotoKnockoutHero
+                topText={weekdayCode}
+                bottomText={String(dayNumber(date)).padStart(2, '0')}
+                topPhoto="sky-trees"
+                bottomPhoto="campus-lawn"
+              />
+            </time>
+            <div className="today-hero-aside">
               <h1>今天的课</h1>
               <p className="today-caption">{formatDateHeading(date)}</p>
               <div className="today-hero-pills">
                 <span className="glass-pill-tag">{dashboard.todaySummary.plannedLessonCount} 节安排</span>
-                <span className="glass-pill-tag">{overdueLessons.length > 0 ? `${overdueLessons.length} 节待记录` : '课表已同步'}</span>
+                <span className="glass-pill-tag">{overdueLessons.length > 0 ? `${overdueLessons.length} 节待记` : '已同步'}</span>
               </div>
             </div>
           </div>
@@ -117,6 +128,14 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
             </div>
           </section>
         )}
+        <div className="today-hero-foot-bar" aria-label="视图速览">
+          <span className="today-foot-label">快捷视图</span>
+          <div className="today-foot-capsules">
+            <Link className="hero-capsule-chip is-active" to="/calendar?view=day">日课表</Link>
+            <Link className="hero-capsule-chip" to="/statistics">月台账</Link>
+            <Link className="hero-capsule-chip" to="/agent">智助</Link>
+          </div>
+        </div>
       </header>
 
       <section className="daily-actions-panel" aria-label="日常操作">
@@ -173,11 +192,12 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
       <section className="today-bento" aria-label="本月进度与今日统计">
         <div className="today-bento-left">
           <motion.div className="obligation-card" initial={reduceMotion ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : 0.24 }}>
-            <div className="bento-card-top">
-              <Clock3 size={17} strokeWidth={1.85} aria-hidden="true" />
-              <span>OBLIGATION</span>
+            <div className="bento-metric-row">
+              <span className="glass-circle-icon" aria-hidden="true">
+                <Clock3 size={17} strokeWidth={1.9} />
+              </span>
+              <strong>{formatCompactMinutes(month.obligationMinutes)}<small>/{formatCompactMinutes(month.obligationTargetMinutes)}</small></strong>
             </div>
-            <strong>{formatCompactMinutes(month.obligationMinutes)} <small>/ {formatCompactMinutes(month.obligationTargetMinutes)}</small></strong>
             <p>本月义务课时 · 剩余 {formatCompactMinutes(month.remainingObligationMinutes)}</p>
             <div className="progress-track" role="progressbar" aria-valuenow={obligationPercent} aria-label="本月义务课时进度"><i style={{ width: `${obligationPercent}%` }} /></div>
           </motion.div>
@@ -192,10 +212,9 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
 
         <div className="today-pay">
           <div className="bento-card-top">
-            <span>PAYOUT</span>
+            <span>绩效课酬</span>
             <Link className="glass-inline-link" to="/statistics">台账<ArrowUpRight size={14} aria-hidden="true" /></Link>
           </div>
-          <p>本月绩效课酬</p>
           <strong>{formatCurrencyFen(month.performancePayFen)}</strong>
           <div className="today-mini-stats" aria-label="今日统计">
             <div><span>今日计划</span><b>{dashboard.todaySummary.plannedLessonCount} 节</b></div>

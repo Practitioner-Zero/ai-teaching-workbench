@@ -5,9 +5,9 @@ export type Theme = 'a' | 'b' | 'c'
 export const THEME_STORAGE_KEY = 'teacher-workbench.theme'
 
 export const THEMES: ReadonlyArray<{ value: Theme; label: string; description: string }> = [
-  { value: 'a', label: '蓝灰', description: '雾霭蓝灰 · 柔光乳白玻璃' },
-  { value: 'b', label: '海松', description: '雾霭海松 · 青瓷透景玻璃' },
-  { value: 'c', label: '暖檀', description: '雾霭暖檀 · 香槟柔雾玻璃' },
+  { value: 'a', label: '冰川雾蓝', description: '清冷雾蓝 · 冰晶透景毛玻璃' },
+  { value: 'b', label: '冷杉青岚', description: '峡湾青雾 · 薄荷冰透毛玻璃' },
+  { value: 'c', label: '月影星灰', description: '冷调星蓝 · 银雾折射毛玻璃' },
 ]
 
 const listeners = new Set<() => void>()
