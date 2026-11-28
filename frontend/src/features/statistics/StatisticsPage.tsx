@@ -288,6 +288,7 @@ function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPe
       </section>
 
       <section className="salary-ledger-section">
+        <span className="glass-sheet-pill" aria-hidden="true" />
         <div className="ledger-heading">
           <span>
             <small>已确认记录</small>
