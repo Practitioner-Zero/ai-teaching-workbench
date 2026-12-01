@@ -344,6 +344,7 @@ export interface AgentClarification {
     required: boolean
     source?: 'students' | 'subjects' | 'lessonType' | 'outcome' | 'weekdays' | 'suggestions'
     allowOther?: boolean
+    studentResolution?: { type: 'CHOOSE_STUDENT'; name: string } | { type: 'WAIT_FOR_STUDENT'; candidateId: string; name: string }
     options?: Array<{ value: string; label: string }>
   }>
 }
@@ -353,6 +354,12 @@ export interface AgentChatResponse {
   mode: 'QUERY_OR_CANDIDATE'
   candidate?: AgentCandidate
   candidates?: AgentCandidate[]
+  steps?: Array<{
+    id: string
+    label: string
+    status: 'NEEDS_INPUT' | 'AWAITING_CONFIRMATION' | 'RESULT_RETURNED' | 'NEEDS_REVIEW'
+    candidateIds: string[]
+  }>
   clarification?: AgentClarification
   knowledgeSources?: Array<{ ruleId: string; title: string; content: string; updatedAt: string; retrievedAt: string }>
   notices?: Array<'MEMORY_READ_UNAVAILABLE' | 'MEMORY_SAVE_UNAVAILABLE'>
@@ -436,6 +443,7 @@ export interface AgentCatalogMutationCandidate {
     afterStatus: string
   }
   expiresAt: string
+  executedEntityId?: string | null
 }
 
 export interface KnowledgeRule {
@@ -493,4 +501,63 @@ export interface AgentCandidateStatus {
   kind: AgentCandidate['kind']
   status: 'READY_FOR_CONFIRMATION' | 'EXECUTING' | 'EXECUTED' | 'EXPIRED'
   expiresAt: string | null
+}
+
+export interface KnowledgeIndexItemStatus {
+  ruleId: string
+  vectorId: string
+  indexStatus: 'INDEXED' | 'PENDING' | 'LEXICAL_ONLY' | 'INACTIVE' | 'UNAVAILABLE'
+}
+
+export interface KnowledgeIndexStatus {
+  mode: 'HYBRID' | 'LEXICAL_ONLY'
+  semanticEnabled: boolean
+  semanticHealthy: boolean
+  rerankEnabled: boolean
+  lexicalMode: 'llama' | 'builtin'
+  embeddingModel?: string
+  totalRules: number
+  activeRules: number
+  inactiveRules: number
+  indexedCount: number
+  pendingCount: number
+  items: KnowledgeIndexItemStatus[]
+}
+
+export interface KnowledgeSyncResult {
+  mode: 'HYBRID' | 'LEXICAL_ONLY'
+  syncedCount: number
+  alreadyIndexedCount: number
+  totalActiveCount: number
+}
+
+export interface KnowledgeSearchTestHit {
+  rank: number
+  ruleId: string
+  title: string
+  content: string
+  updatedAt: string
+  retrievedAt: string
+}
+
+export interface KnowledgeSearchTestResult {
+  query: string
+  mode: 'HYBRID' | 'LEXICAL_ONLY'
+  rerankEnabled: boolean
+  elapsedMs: number
+  hits: KnowledgeSearchTestHit[]
+}
+
+export interface KnowledgeDocumentParseResult {
+  filename: string
+  format: string
+  markdown: string
+  stats: {
+    pages: number
+    tables: number
+    ocrImages: number
+    chars: number
+    elapsedMs: number
+    visionEngine?: string
+  }
 }

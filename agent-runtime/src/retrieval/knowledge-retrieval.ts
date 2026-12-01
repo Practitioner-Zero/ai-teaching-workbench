@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { traceOperation } from '../infrastructure/telemetry.js';
 import { z } from 'zod';
 import { KnowledgeRetrievalError, type RuleIndex } from './milvus-rule-index.js';
 import { fuseRuleRanks, rankRulesLexically, ruleTerms, RULE_CANDIDATE_LIMIT, RULE_RESULT_LIMIT } from './rule-ranking.js';
@@ -14,22 +15,62 @@ export const knowledgeEvidenceSchema = z.object({ kind: z.literal('KNOWLEDGE_EVI
 export function ruleVectorId(workspaceId: string, rule: KnowledgeRule): string {
   return createHash('sha256').update(JSON.stringify([workspaceId, rule.id, rule.updatedAt, rule.title, rule.content])).digest('hex');
 }
+export type KnowledgeIndexStatus = {
+  mode: 'HYBRID' | 'LEXICAL_ONLY';
+  semanticEnabled: boolean;
+  semanticHealthy: boolean;
+  rerankEnabled: boolean;
+  lexicalMode: 'llama' | 'builtin';
+  embeddingModel?: string;
+  totalRules: number;
+  activeRules: number;
+  inactiveRules: number;
+  indexedCount: number;
+  pendingCount: number;
+  items: Array<{
+    ruleId: string;
+    vectorId: string;
+    indexStatus: 'INDEXED' | 'PENDING' | 'LEXICAL_ONLY' | 'INACTIVE' | 'UNAVAILABLE';
+  }>;
+};
+export type KnowledgeSyncResult = {
+  mode: 'HYBRID' | 'LEXICAL_ONLY';
+  syncedCount: number;
+  alreadyIndexedCount: number;
+  totalActiveCount: number;
+};
+export type KnowledgeSearchTestResult = {
+  query: string;
+  mode: 'HYBRID' | 'LEXICAL_ONLY';
+  rerankEnabled: boolean;
+  elapsedMs: number;
+  hits: Array<KnowledgeSource & { rank: number }>;
+};
+
 export function createRuleRetriever(dependencies: {
   load: (workspaceId: string) => Promise<unknown>;
-  semantic?: { index: RuleIndex; embed: (texts: string[], options: { signal?: AbortSignal }) => Promise<{ vectors: number[][] }> };
+  semantic?: {
+    index: RuleIndex;
+    embed: (texts: string[], options: { signal?: AbortSignal }) => Promise<{ vectors: number[][] }>;
+    embeddingModel?: string;
+  };
   now?: () => Date;
   // Optional independent reranker: return a full permutation of the supplied candidate IDs.
   rerank?: (query: string, candidates: KnowledgeRule[], signal?: AbortSignal) => Promise<string[]>;
   lexical?: (query: string, candidates: Array<{ id: string; title: string; content: string }>, signal?: AbortSignal) => Promise<string[]>;
 }) {
-  async function current(workspaceId: string) {
+  async function loadAll(workspaceId: string) {
     z.string().uuid().parse(workspaceId);
     const rules = z.array(ruleSchema).max(1000).parse(await dependencies.load(workspaceId));
     if (new Set(rules.map(rule => rule.id)).size !== rules.length) throw new KnowledgeRetrievalError();
-    return rules.filter(rule => rule.status === 'ACTIVE');
+    return rules;
+  }
+  async function current(workspaceId: string) {
+    return (await loadAll(workspaceId)).filter(rule => rule.status === 'ACTIVE');
   }
   return {
     async retrieve(workspaceId: string, query: string, signal?: AbortSignal) {
+      return traceOperation('agent.retrieval', { 'workspace.id': workspaceId, 'retrieval.semantic': !!dependencies.semantic, 'retrieval.rerank': !!dependencies.rerank }, async () => {
       try {
         signal?.throwIfAborted();
         z.string().min(1).max(1000).parse(query);
@@ -100,6 +141,7 @@ export function createRuleRetriever(dependencies: {
         if (error && typeof error === 'object' && 'status' in error && [401, 403].includes(Number(error.status))) throw error;
         throw new KnowledgeRetrievalError();
       }
+      });
     },
     async verify(workspaceId: string, sources: KnowledgeSource[]) {
       z.array(knowledgeSourceSchema).max(20).parse(sources);
@@ -110,6 +152,106 @@ export function createRuleRetriever(dependencies: {
         if (!rule || rule.title !== source.title || rule.content !== source.content || rule.updatedAt !== source.updatedAt)
           throw Object.assign(new Error('KNOWLEDGE_EVIDENCE_STALE'), { code: 'KNOWLEDGE_EVIDENCE_STALE' });
       }
+    },
+    async inspect(workspaceId: string, signal?: AbortSignal): Promise<KnowledgeIndexStatus> {
+      const allRules = await loadAll(workspaceId);
+      const active = allRules.filter(rule => rule.status === 'ACTIVE');
+      const semantic = dependencies.semantic;
+      const lexicalMode = dependencies.lexical ? 'llama' as const : 'builtin' as const;
+      if (!semantic) {
+        return {
+          mode: 'LEXICAL_ONLY',
+          semanticEnabled: false,
+          semanticHealthy: false,
+          rerankEnabled: !!dependencies.rerank,
+          lexicalMode,
+          totalRules: allRules.length,
+          activeRules: active.length,
+          inactiveRules: allRules.length - active.length,
+          indexedCount: 0,
+          pendingCount: 0,
+          items: allRules.map(rule => ({
+            ruleId: rule.id,
+            vectorId: ruleVectorId(workspaceId, rule).slice(0, 12),
+            indexStatus: rule.status === 'ACTIVE' ? 'LEXICAL_ONLY' : 'INACTIVE',
+          })),
+        };
+      }
+      const versions = active.map(rule => ({ rule, vectorId: ruleVectorId(workspaceId, rule) }));
+      const vectorIdByRuleId = new Map(versions.map(item => [item.rule.id, item.vectorId]));
+      let existing = new Set<string>();
+      let semanticHealthy = true;
+      if (versions.length) {
+        try {
+          existing = await semantic.index.existing(workspaceId, versions.map(item => item.vectorId), signal);
+        } catch {
+          semanticHealthy = false;
+        }
+      }
+      const indexedCount = semanticHealthy ? versions.filter(item => existing.has(item.vectorId)).length : 0;
+      const pendingCount = semanticHealthy ? versions.length - indexedCount : versions.length;
+      return {
+        mode: 'HYBRID',
+        semanticEnabled: true,
+        semanticHealthy,
+        rerankEnabled: !!dependencies.rerank,
+        lexicalMode,
+        embeddingModel: semantic.embeddingModel,
+        totalRules: allRules.length,
+        activeRules: active.length,
+        inactiveRules: allRules.length - active.length,
+        indexedCount,
+        pendingCount,
+        items: allRules.map(rule => {
+          const fullVectorId = vectorIdByRuleId.get(rule.id) ?? ruleVectorId(workspaceId, rule);
+          if (rule.status !== 'ACTIVE') {
+            return { ruleId: rule.id, vectorId: fullVectorId.slice(0, 12), indexStatus: 'INACTIVE' as const };
+          }
+          if (!semanticHealthy) {
+            return { ruleId: rule.id, vectorId: fullVectorId.slice(0, 12), indexStatus: 'UNAVAILABLE' as const };
+          }
+          return {
+            ruleId: rule.id,
+            vectorId: fullVectorId.slice(0, 12),
+            indexStatus: existing.has(fullVectorId) ? 'INDEXED' as const : 'PENDING' as const,
+          };
+        }),
+      };
+    },
+    async sync(workspaceId: string, signal?: AbortSignal): Promise<KnowledgeSyncResult> {
+      const active = await current(workspaceId);
+      const semantic = dependencies.semantic;
+      if (!semantic) {
+        return { mode: 'LEXICAL_ONLY', syncedCount: 0, alreadyIndexedCount: 0, totalActiveCount: active.length };
+      }
+      if (active.length > 200) throw new KnowledgeRetrievalError();
+      const versions = active.map(rule => ({ rule, id: ruleVectorId(workspaceId, rule) }));
+      const existing = versions.length ? await semantic.index.existing(workspaceId, versions.map(item => item.id), signal) : new Set<string>();
+      const missing = versions.filter(item => !existing.has(item.id));
+      for (let offset = 0; offset < missing.length; offset += 8) {
+        signal?.throwIfAborted();
+        const batch = missing.slice(offset, offset + 8);
+        const { vectors } = await semantic.embed(batch.map(item => item.rule.title + '\n' + item.rule.content), { signal });
+        if (vectors.length !== batch.length) throw new KnowledgeRetrievalError();
+        await semantic.index.upsert(batch.map((item, index) => ({ id: item.id, workspaceId, vector: vectors[index] })), signal);
+      }
+      return {
+        mode: 'HYBRID',
+        syncedCount: missing.length,
+        alreadyIndexedCount: existing.size,
+        totalActiveCount: active.length,
+      };
+    },
+    async searchTest(workspaceId: string, query: string, signal?: AbortSignal): Promise<KnowledgeSearchTestResult> {
+      const startedAt = Date.now();
+      const evidence = await this.retrieve(workspaceId, query, signal);
+      return {
+        query,
+        mode: dependencies.semantic ? 'HYBRID' : 'LEXICAL_ONLY',
+        rerankEnabled: !!dependencies.rerank,
+        elapsedMs: Date.now() - startedAt,
+        hits: evidence.sources.map((source, index) => ({ ...source, rank: index + 1 })),
+      };
     },
   };
 }

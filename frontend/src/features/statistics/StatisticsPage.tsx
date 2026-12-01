@@ -1,5 +1,7 @@
 import { ValueSelect, DateTimeControl } from "../../components/ThemedControls"
 import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, Clock3, Download } from 'lucide-react'
+import { SegmentedControl } from '@radix-ui/themes'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { lessonApi, salaryMonthApi, workspaceApi } from '../../api/client'
@@ -10,6 +12,8 @@ import { ConfirmBaseSalarySheet } from './ConfirmBaseSalarySheet'
 import { AdjustPerformancePaySheet } from './AdjustPerformancePaySheet'
 import { AdjustWorkHourSheet } from './AdjustWorkHourSheet'
 import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStates'
+import { CrystalPrism3D } from '../../components/Glass3DModels'
+import { FilterPopover } from '../../components/FilterPopover'
 import { Header } from '../../components/Shell'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
 import {
@@ -81,35 +85,29 @@ function StatisticsContent({ workspaceId }: { workspaceId: string }) {
     enabled: Boolean(bounds),
   })
 
-  if (bootstrapQuery.isPending) return <LoadingState label="正在读取教师工作区…" />
-  if (linkedMonth && !isCalendarMonth(linkedMonth)) return <ErrorState message="链接中的记账月份无效，请从课时统计重新选择月份。" />
+  if (bootstrapQuery.isPending) return <LoadingState label="正在翻开本月课酬账单…" />
+  if (linkedMonth && !isCalendarMonth(linkedMonth)) return <ErrorState message="这个月份链接不太对，重新选个月份看看吧。" />
   if (bootstrapQuery.isError) {
     const error = getRequestError(bootstrapQuery.error)
     return <ErrorState message={error.message} traceId={error.traceId} onRetry={() => bootstrapQuery.refetch()} />
   }
-  if (!bootstrapQuery.data || !month || !currentMonth) return <ErrorState message="教师工作区返回了空数据。" />
+  if (!bootstrapQuery.data || !month || !currentMonth) return <ErrorState message="账单资料暂时没拉下来，点重试看看。" />
+  const activeFilterCount = [studentId, subjectId, lessonType, headcount].filter(Boolean).length
 
   return (
     <>
-      <Header title="课时统计" subtitle="自然月课时与预计薪资" backTo="/" />
-      <StatisticsPeriodBar period={period} selectedDate={selectedDate} onPeriodChange={setPeriod} onDateChange={setSelectedDate} onPrevious={() => setSelectedDate((value) => period === 'month' ? shiftMonthDate(value, -1) : addDays(value, period === 'week' ? -7 : -1))} onNext={() => setSelectedDate((value) => period === 'month' ? shiftMonthDate(value, 1) : addDays(value, period === 'week' ? 7 : 1))} />
-      <StatisticsFilters bootstrap={bootstrapQuery.data} studentId={studentId} subjectId={subjectId} lessonType={lessonType} headcount={headcount} onStudentChange={setStudentId} onSubjectChange={setSubjectId} onLessonTypeChange={setLessonType} onHeadcountChange={setHeadcount} />
-      {period === 'month' && <MonthNavigator
-        month={month}
-        isCurrentMonth={month === currentMonth}
-        onPrevious={() => setSelectedDate((value) => shiftMonthDate(value, -1))}
-        onCurrent={() => setSelectedDate(dateKeyInTimeZone(new Date(), bootstrapQuery.data.workspace.timezone))}
-        onNext={() => setSelectedDate((value) => shiftMonthDate(value, 1))}
-      />}
-      {salaryQuery.isPending ? <LoadingState label="正在读取自然月课时和课酬…" /> : null}
+      <Header title="课时与课酬" subtitle="每一节课都算数，月底对账不费神" />
+      <StatisticsPeriodBar period={period} selectedDate={selectedDate} onPeriodChange={setPeriod} onDateChange={setSelectedDate} onPrevious={() => setSelectedDate((value) => period === 'month' ? shiftMonthDate(value, -1) : addDays(value, period === 'week' ? -7 : -1))} onNext={() => setSelectedDate((value) => period === 'month' ? shiftMonthDate(value, 1) : addDays(value, period === 'week' ? 7 : 1))} onCurrent={() => setSelectedDate(dateKeyInTimeZone(new Date(), bootstrapQuery.data.workspace.timezone))} />
+      <StatisticsFilters activeCount={activeFilterCount} onClear={() => { setStudentId(''); setSubjectId(''); setLessonType(''); setHeadcount('') }} bootstrap={bootstrapQuery.data} studentId={studentId} subjectId={subjectId} lessonType={lessonType} headcount={headcount} onStudentChange={setStudentId} onSubjectChange={setSubjectId} onLessonTypeChange={setLessonType} onHeadcountChange={setHeadcount} />
+      {salaryQuery.isPending ? <LoadingState label="正在核算本月课时和课酬…" /> : null}
       {salaryQuery.isError ? (
         <SalaryError error={salaryQuery.error} onRetry={() => salaryQuery.refetch()} />
       ) : null}
       {salaryQuery.data ? (
         <>
-          {searchParams.get('lesson') && !salaryQuery.data.details.some((item) => item.lesson.id === searchParams.get('lesson')) && <p className="result-warning" role="status">该月份未返回这节课的明细。请核对月份或重新加载，尚不能确认该记录的台账结果。</p>}
-          {period === 'month' && <div className="statistics-export-bar"><span>导出完整的月度已确认台账，便于与机构工资单核对</span><button className="secondary-button compact" type="button" onClick={() => downloadLedgerCsv(salaryQuery.data!, bootstrapQuery.data.workspace.timezone)}>导出 {month} 台账</button></div>}
+          {searchParams.get('lesson') && !salaryQuery.data.details.some((item) => item.lesson.id === searchParams.get('lesson')) && <p className="result-warning" role="status">这个月里暂时没找到这节课的明细，切个月份或刷新看看。</p>}
           <StatisticsBody data={salaryQuery.data} lessons={lessonsQuery.data ?? []} period={period} bounds={bounds} timezone={bootstrapQuery.data.workspace.timezone} filters={{ studentId, subjectId, lessonType, headcount }} onConfirmBaseSalary={() => setConfirmingSalary(true)} onAdjustPerformancePay={setAdjustingDetail} onAdjustWorkHour={setAdjustingWorkHour} />
+          {period === 'month' && <div className="statistics-export-bar"><span>发薪前导出一份明细，对工资条心里更有底</span><button className="secondary-button compact" type="button" onClick={() => downloadLedgerCsv(salaryQuery.data!, bootstrapQuery.data.workspace.timezone)}><Download size={14} aria-hidden="true" />导出 {month} 账单</button></div>}
           <ConfirmBaseSalarySheet workspaceId={workspaceId} data={confirmingSalary ? salaryQuery.data : undefined} onClose={() => setConfirmingSalary(false)} />
           <AdjustPerformancePaySheet workspaceId={workspaceId} monthVersion={salaryQuery.data.summary.version} detail={adjustingDetail} onClose={() => setAdjustingDetail(undefined)} />
           <AdjustWorkHourSheet workspaceId={workspaceId} monthVersion={salaryQuery.data.summary.version} detail={adjustingWorkHour} onClose={() => setAdjustingWorkHour(undefined)} />
@@ -155,12 +153,33 @@ function downloadLedgerCsv(data: SalaryMonthResponse, timezone: string) {
 type StatisticsPeriod = 'day' | 'week' | 'month'
 type StatisticsFiltersValue = { studentId: string; subjectId: string; lessonType: string; headcount: string }
 
-function StatisticsPeriodBar({ period, selectedDate, onPeriodChange, onDateChange, onPrevious, onNext }: { period: StatisticsPeriod; selectedDate: string; onPeriodChange: (value: StatisticsPeriod) => void; onDateChange: (value: string) => void; onPrevious: () => void; onNext: () => void }) {
-  return <section className="statistics-period-bar"><div className="calendar-mode-switch" role="tablist" aria-label="统计周期">{([['day', '日'], ['week', '周'], ['month', '月']] as const).map(([value, label]) => <button key={value} type="button" className={period === value ? 'active' : ''} onClick={() => onPeriodChange(value)}>{label}统计</button>)}</div><div className="statistics-period-nav"><button type="button" onClick={onPrevious} aria-label="上一周期">‹</button><DateTimeControl aria-label="统计日期" type="date" commitValidOnly value={selectedDate} onValueChange={(next) => onDateChange(next)} /><button type="button" onClick={onNext} aria-label="下一周期">›</button></div></section>
+function StatisticsPeriodBar({ period, selectedDate, onPeriodChange, onDateChange, onPrevious, onNext, onCurrent }: { period: StatisticsPeriod; selectedDate: string; onPeriodChange: (value: StatisticsPeriod) => void; onDateChange: (value: string) => void; onPrevious: () => void; onNext: () => void; onCurrent: () => void }) {
+  return <section className="statistics-period-bar">
+    <SegmentedControl.Root className="statistics-period-control" value={period} onValueChange={(value) => onPeriodChange(value as StatisticsPeriod)} size="2" aria-label="统计周期">
+      {([['day', '日'], ['week', '周'], ['month', '月']] as const).map(([value, label]) => <SegmentedControl.Item key={value} value={value}>{label}</SegmentedControl.Item>)}
+    </SegmentedControl.Root>
+    <div className="statistics-period-nav">
+      <button type="button" onClick={onPrevious} aria-label="上一周期"><ChevronLeft size={18} strokeWidth={2.2} aria-hidden="true" /></button>
+      {period === 'month'
+        ? <button className="statistics-period-current" type="button" onClick={onCurrent}><b>{formatMonthHeading(selectedDate.slice(0, 7))}</b><small>轻触回到本月</small></button>
+        : <DateTimeControl aria-label="统计日期" type="date" commitValidOnly value={selectedDate} onValueChange={onDateChange} />}
+      <button type="button" onClick={onNext} aria-label="下一周期"><ChevronRight size={18} strokeWidth={2.2} aria-hidden="true" /></button>
+    </div>
+  </section>
 }
 
-function StatisticsFilters({ bootstrap, studentId, subjectId, lessonType, headcount, onStudentChange, onSubjectChange, onLessonTypeChange, onHeadcountChange }: { bootstrap: { students: Array<{ id: string; displayName: string; status: string }>; subjects: Array<{ id: string; name: string; status: string }> }; studentId: string; subjectId: string; lessonType: string; headcount: string; onStudentChange: (value: string) => void; onSubjectChange: (value: string) => void; onLessonTypeChange: (value: string) => void; onHeadcountChange: (value: string) => void }) {
-  return <section className="statistics-filters" aria-label="统计筛选"><ValueSelect value={studentId} onValueChange={(next) => onStudentChange(next)}><option value="">全部学生</option>{bootstrap.students.filter((item) => item.status === 'ACTIVE').map((item) => <option key={item.id} value={item.id}>{item.displayName}</option>)}</ValueSelect><ValueSelect value={subjectId} onValueChange={(next) => onSubjectChange(next)}><option value="">全部科目</option>{bootstrap.subjects.filter((item) => item.status === 'ACTIVE').map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</ValueSelect><ValueSelect value={lessonType} onValueChange={(next) => onLessonTypeChange(next)}><option value="">全部形式</option><option value="ONE_TO_ONE">一对一</option><option value="GROUP">班课</option></ValueSelect><ValueSelect value={headcount} onValueChange={(next) => onHeadcountChange(next)}><option value="">全部人数</option><option value="1">1 人</option><option value="2">2 人</option><option value="3+">3 人及以上</option></ValueSelect></section>
+function StatisticsFilters({ bootstrap, activeCount, onClear, studentId, subjectId, lessonType, headcount, onStudentChange, onSubjectChange, onLessonTypeChange, onHeadcountChange }: { bootstrap: { students: Array<{ id: string; displayName: string; status: string }>; subjects: Array<{ id: string; name: string; status: string }> }; activeCount: number; onClear: () => void; studentId: string; subjectId: string; lessonType: string; headcount: string; onStudentChange: (value: string) => void; onSubjectChange: (value: string) => void; onLessonTypeChange: (value: string) => void; onHeadcountChange: (value: string) => void }) {
+  return <section className="statistics-filter-toolbar" aria-label="统计筛选">
+    <div><b>{activeCount ? '已筛选课时' : '全部课时'}</b><span>{activeCount ? `启用 ${activeCount} 个条件` : '学生、科目、形式与人数'}</span></div>
+    <FilterPopover activeCount={activeCount} onClear={onClear}>
+      <div className="statistics-filters">
+        <ValueSelect value={studentId} onValueChange={(next) => onStudentChange(next)}><option value="">全部学生</option>{bootstrap.students.filter((item) => item.status === 'ACTIVE').map((item) => <option key={item.id} value={item.id}>{item.displayName}</option>)}</ValueSelect>
+        <ValueSelect value={subjectId} onValueChange={(next) => onSubjectChange(next)}><option value="">全部科目</option>{bootstrap.subjects.filter((item) => item.status === 'ACTIVE').map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</ValueSelect>
+        <ValueSelect value={lessonType} onValueChange={(next) => onLessonTypeChange(next)}><option value="">全部形式</option><option value="ONE_TO_ONE">一对一</option><option value="GROUP">班课</option></ValueSelect>
+        <ValueSelect value={headcount} onValueChange={(next) => onHeadcountChange(next)}><option value="">全部人数</option><option value="1">1 人</option><option value="2">2 人</option><option value="3+">3 人及以上</option></ValueSelect>
+      </div>
+    </FilterPopover>
+  </section>
 }
 
 function StatisticsBody({ data, lessons, period, bounds, timezone, filters, onConfirmBaseSalary, onAdjustPerformancePay, onAdjustWorkHour }: { data: SalaryMonthResponse; lessons: LessonView[]; period: StatisticsPeriod; bounds?: PeriodBounds; timezone: string; filters: StatisticsFiltersValue; onConfirmBaseSalary: () => void; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
@@ -168,12 +187,19 @@ function StatisticsBody({ data, lessons, period, bounds, timezone, filters, onCo
   const periodLessons = lessons.filter((lesson) => filterLesson(lesson))
   const periodDetails = data.details.filter((item) => filterLesson(item.lesson) && (!bounds || (dateKeyFromInstant(item.lesson.plannedStartAt, timezone) >= bounds.fromDate && dateKeyFromInstant(item.lesson.plannedStartAt, timezone) < bounds.toDate)))
   const isFullMonth = period === 'month' && !filters.studentId && !filters.subjectId && !filters.lessonType && !filters.headcount
-  return <><PeriodOverview lessons={periodLessons} details={periodDetails} period={period} />{isFullMonth ? <SalaryLedger data={data} timezone={timezone} onConfirmBaseSalary={onConfirmBaseSalary} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} /> : <FilteredLedger details={periodDetails} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />}</>
+  return isFullMonth ? (
+    <SalaryLedger data={data} lessons={periodLessons} timezone={timezone} onConfirmBaseSalary={onConfirmBaseSalary} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />
+  ) : (
+    <>
+      <PeriodOverview lessons={periodLessons} details={periodDetails} period={period} />
+      <FilteredLedger details={periodDetails} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />
+    </>
+  )
 }
 
 function FilteredLedger({ details, timezone, onAdjustPerformancePay, onAdjustWorkHour }: { details: SalaryMonthResponse['details']; timezone: string; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
   const groupedDetails = groupDetailsByDate(details, timezone)
-  return <section className="salary-ledger-section"><div className="ledger-heading"><span><small>FILTERED LEDGER</small><h2>筛选课时明细</h2></span><b>{details.length} 节已确认</b></div>{details.length === 0 ? <div className="ledger-empty"><span aria-hidden="true">◷</span><b>当前周期没有匹配的已确认课程</b><p>调整筛选条件，或先到日历完成课后确认。</p></div> : <div className="ledger-groups">{groupedDetails.map(([date, items]) => <section className="ledger-day" key={date}><div className="ledger-date"><b>{formatDateHeading(date)}</b><span>{formatCompactMinutes(items.reduce((total, item) => total + item.workHourRecord.countedMinutes, 0))}</span></div><div className="ledger-list">{items.map((item) => <LessonLedgerItem key={item.lesson.id} item={item} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />)}</div></section>)}</div>}</section>
+  return <section className="salary-ledger-section"><div className="ledger-heading"><span><small>当前筛选</small><h2>课时明细</h2></span><b>{details.length} 节已确认</b></div>{details.length === 0 ? <div className="ledger-empty"><Clock3 size={22} strokeWidth={1.75} aria-hidden="true" /><b>当前周期没有匹配的已确认课程</b><p>调整筛选条件，或先到日历完成课后确认。</p></div> : <div className="ledger-groups">{groupedDetails.map(([date, items]) => <section className="ledger-day" key={date}><div className="ledger-date"><b>{formatDateHeading(date)}</b><span>{formatCompactMinutes(items.reduce((total, item) => total + item.workHourRecord.countedMinutes, 0))}</span></div><div className="ledger-list">{items.map((item) => <LessonLedgerItem key={item.lesson.id} item={item} timezone={timezone} onAdjustPerformancePay={onAdjustPerformancePay} onAdjustWorkHour={onAdjustWorkHour} />)}</div></section>)}</div>}</section>
 }
 
 function PeriodOverview({ lessons, details, period }: { lessons: LessonView[]; details: SalaryMonthResponse['details']; period: StatisticsPeriod }) {
@@ -193,31 +219,6 @@ function getPeriodBounds(date: string, period: StatisticsPeriod, weekStartsOn: n
   return { fromDate, toDate, fromInstant: span.from, toInstant: span.to }
 }
 
-function MonthNavigator({
-  month,
-  isCurrentMonth,
-  onPrevious,
-  onCurrent,
-  onNext,
-}: {
-  month: string
-  isCurrentMonth: boolean
-  onPrevious: () => void
-  onCurrent: () => void
-  onNext: () => void
-}) {
-  return (
-    <nav className="month-navigator" aria-label="选择统计月份">
-      <button type="button" onClick={onPrevious} aria-label="查看上个月">‹</button>
-      <button type="button" className="month-navigator-current" onClick={onCurrent} aria-label="回到本月">
-        <b>{formatMonthHeading(month)}</b>
-        <span>{isCurrentMonth ? '本月' : '轻触回到本月'}</span>
-      </button>
-      <button type="button" onClick={onNext} aria-label="查看下个月">›</button>
-    </nav>
-  )
-}
-
 function SalaryError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const requestError = getRequestError(error)
   if (requestError.code === 'COMPENSATION_RULE_NOT_FOUND') {
@@ -231,8 +232,10 @@ function SalaryError({ error, onRetry }: { error: unknown; onRetry: () => void }
   return <ErrorState message={requestError.message} traceId={requestError.traceId} onRetry={onRetry} />
 }
 
-function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformancePay, onAdjustWorkHour }: { data: SalaryMonthResponse; timezone: string; onConfirmBaseSalary: () => void; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
+function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPerformancePay, onAdjustWorkHour }: { data: SalaryMonthResponse; lessons: LessonView[]; timezone: string; onConfirmBaseSalary: () => void; onAdjustPerformancePay: (detail: SalaryMonthResponse['details'][number]) => void; onAdjustWorkHour: (detail: SalaryMonthResponse['details'][number]) => void }) {
   const { summary, details } = data
+  const scheduled = lessons.filter((item) => item.status === 'SCHEDULED').length
+  const cancelled = lessons.filter((item) => item.status === 'CANCELLED').length
   const obligationPercent = summary.obligationTargetMinutes > 0
     ? Math.min(100, Math.round(summary.obligationMinutes / summary.obligationTargetMinutes * 100))
     : 0
@@ -241,16 +244,30 @@ function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformance
   return (
     <>
       <section className="salary-summary">
-        <div className="summary-head">
-          <b>本月义务课时</b>
-          <span className={summary.baseSalaryStatus === 'CONFIRMED' ? 'success-text' : 'warning'}>
+        <div className="salary-hero-kicker">
+          <span>MONTHLY / LEDGER</span>
+          <span className={`glass-status-pill ${summary.baseSalaryStatus === 'CONFIRMED' ? 'is-confirmed' : 'is-pending'}`}>
             {salaryStatusLabel[summary.baseSalaryStatus]}
           </span>
         </div>
-        <strong>{formatCompactMinutes(summary.obligationMinutes)} <small>/ {formatCompactMinutes(summary.obligationTargetMinutes)}</small></strong>
-        <span className="unit">已完成</span>
-        <div className="progress-track light" aria-label={`义务课时完成 ${obligationPercent}%`}>
-          <i style={{ width: `${obligationPercent}%` }} />
+        <div className="salary-hero-main">
+          <div>
+            <p className="salary-hero-label">预计本月合计</p>
+            <strong className="salary-hero-total">{formatCurrencyFen(summary.estimatedTotalFen)}</strong>
+            {summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && (
+              <button className="primary-button compact salary-confirm-inline" type="button" onClick={onConfirmBaseSalary}>确认底薪</button>
+            )}
+          </div>
+          <CrystalPrism3D progress={obligationPercent} size={96} />
+        </div>
+        <div className="salary-obligation-box">
+          <div className="summary-head">
+            <b>本月义务课时</b>
+            <span><strong>{formatCompactMinutes(summary.obligationMinutes)}</strong> / {formatCompactMinutes(summary.obligationTargetMinutes)} · 剩余 {formatCompactMinutes(summary.remainingObligationMinutes)}</span>
+          </div>
+          <div className="progress-track light" aria-label={`义务课时完成 ${obligationPercent}%`}>
+            <i style={{ width: `${obligationPercent}%` }} />
+          </div>
         </div>
         <div className="summary-metrics">
           <span>底薪候选<b>{formatCurrencyFen(summary.baseSalaryCandidateFen)}</b></span>
@@ -259,23 +276,31 @@ function SalaryLedger({ data, timezone, onConfirmBaseSalary, onAdjustPerformance
         </div>
       </section>
 
-      <section className="range-metrics salary-metrics" aria-label="月度关键统计">
-        <div className="metric blue"><span>有效课时</span><strong>{formatCompactMinutes(summary.confirmedEffectiveMinutes)}</strong></div>
-        <div className="metric green"><span>剩余义务</span><strong>{formatCompactMinutes(summary.remainingObligationMinutes)}</strong></div>
-        <div className="metric amber"><span>预计合计</span><strong>{formatCurrencyFen(summary.estimatedTotalFen)}</strong></div>
+      <section className="statistics-bento-row" aria-label="月度授课概览">
+        <div className="statistics-bento-tile">
+          <span>有效计入课时</span>
+          <strong>{formatCompactMinutes(summary.confirmedEffectiveMinutes)}</strong>
+          <small>已确认 {details.length} 节 · 已取消 {cancelled} 节</small>
+        </div>
+        <div className="statistics-bento-tile">
+          <span>本月待上排课</span>
+          <strong>{scheduled} <small>节</small></strong>
+          <small>课后确认后自动入账</small>
+        </div>
       </section>
 
       <section className="salary-ledger-section">
+        <span className="glass-sheet-pill" aria-hidden="true" />
         <div className="ledger-heading">
           <span>
-            <small>LESSON LEDGER</small>
+            <small>已确认记录</small>
             <h2>课时台账</h2>
           </span>
           <b>{details.length} 节已确认</b>
         </div>
         {details.length === 0 ? (
           <div className="ledger-empty">
-            <span aria-hidden="true">◷</span>
+            <Clock3 size={22} strokeWidth={1.75} aria-hidden="true" />
             <b>这个月还没有已确认课程</b>
             <p>排课不会直接计入薪资；确认上课结果后，课时拆分和课酬会出现在这里。</p>
           </div>
@@ -354,7 +379,7 @@ function LessonLedgerItem({
           <b>{isBlocked ? '待处理' : formatCurrencyFen(performancePay.amountFen ?? 0)}</b>
           <small>{formatCompactMinutes(workHourRecord.countedMinutes)} 计入</small>
         </span>
-        <i aria-hidden="true">⌄</i>
+        <ChevronDown size={16} className="ledger-chevron" aria-hidden="true" />
       </summary>
       <div className="ledger-detail">
         <div className="ledger-split" aria-label="本节课时拆分">

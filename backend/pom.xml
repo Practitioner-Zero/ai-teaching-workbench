@@ -70,4 +70,12 @@
 		</plugins>
 	</build>
 
+	<profiles>
+		<profile>
+			<id>isolated-validation</id>
+			<build>
+				<directory>${project.basedir}/target-validation</directory>
+			</build>
+		</profile>
+	</profiles>
 </project>

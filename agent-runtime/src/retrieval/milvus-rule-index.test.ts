@@ -7,8 +7,8 @@ const otherWorkspace = '22222222-2222-4222-8222-222222222222';
 const id = 'a'.repeat(64);
 const config: MilvusRuleConfig = { baseUrl: 'http://127.0.0.1:19530', timeoutMs: 1000, minScore: 0.35 };
 const description = { autoId: false, enableDynamicField: true, fields: [
-  { name: 'id', dataType: 'VarChar', primaryKey: true, params: [{ key: 'max_length', value: '64' }] },
-  { name: 'vector', dataType: 'FloatVector', params: [{ key: 'dim', value: '2' }] },
+  { name: 'id', type: 'VarChar', primaryKey: true, params: [{ key: 'max_length', value: '64' }] },
+  { name: 'vector', type: 'FloatVector', params: [{ key: 'dim', value: '2' }] },
 ] };
 const envelope = (data: unknown) => Response.json({ code: 0, data });
 

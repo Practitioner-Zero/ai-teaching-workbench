@@ -3,6 +3,7 @@ import * as Select from '@radix-ui/react-select'
 import * as Popover from '@radix-ui/react-popover'
 import { DayPicker } from 'react-day-picker'
 import { zhCN } from 'react-day-picker/locale'
+import { CalendarDays, Check, ChevronDown, Clock3, X } from 'lucide-react'
 import 'react-day-picker/style.css'
 
 interface ValueSelectProps {
@@ -33,17 +34,17 @@ export function ValueSelect({ value, onValueChange, children, className, ...prop
   return <span className="themed-control" ref={(node) => { if (node) setContainer(node.closest<HTMLElement>('.app-shell')) }}>
     <Select.Root open={open} onOpenChange={setOpen} value={value} onValueChange={(next) => onValueChange(next === emptyToken ? '' : next)} disabled={props.disabled} required={props.required} name={props.name}>
       <Select.Trigger className={['select-input themed-select-trigger', className].filter(Boolean).join(' ')} id={props.id} aria-label={props['aria-label']}>
-        <Select.Value placeholder={empty?.children ?? '请选择'} /><Select.Icon aria-hidden="true">⌄</Select.Icon>
+        <Select.Value placeholder={empty?.children ?? '请选择'} /><Select.Icon aria-hidden="true"><ChevronDown size={16} strokeWidth={2.2} /></Select.Icon>
       </Select.Trigger>
       <Select.Portal container={container}>
         <Select.Content className="themed-select-content" position="popper" sideOffset={6} collisionPadding={12} onEscapeKeyDown={(event) => { event.preventDefault(); setOpen(false) }}>
-          <Select.ScrollUpButton className="themed-select-scroll">⌃</Select.ScrollUpButton>
+          <Select.ScrollUpButton className="themed-select-scroll"><ChevronDown size={15} className="is-up" aria-hidden="true" /></Select.ScrollUpButton>
           <Select.Viewport>
             {options.map((option) => <Select.Item className="themed-select-option" key={option.value} value={option.value === '' ? emptyToken : option.value} disabled={option.disabled}>
-              <Select.ItemText>{option.children}</Select.ItemText><Select.ItemIndicator aria-hidden="true">✓</Select.ItemIndicator>
+              <Select.ItemText>{option.children}</Select.ItemText><Select.ItemIndicator aria-hidden="true"><Check size={15} strokeWidth={2.4} /></Select.ItemIndicator>
             </Select.Item>)}
           </Select.Viewport>
-          <Select.ScrollDownButton className="themed-select-scroll">⌄</Select.ScrollDownButton>
+          <Select.ScrollDownButton className="themed-select-scroll"><ChevronDown size={15} aria-hidden="true" /></Select.ScrollDownButton>
         </Select.Content>
       </Select.Portal>
     </Select.Root>
@@ -104,15 +105,18 @@ export function DateTimeControl({ type, value, onValueChange, className, min, ma
   return <span className={['themed-control themed-datetime', className].filter(Boolean).join(' ')} ref={(node) => { if (node) setContainer(node.closest<HTMLElement>('.app-shell')) }}>
     <input ref={(node) => { input.current = node; if (node && !props['aria-label']) { const label = node.closest('.form-field')?.querySelector('.field-label')?.textContent; if (label) node.setAttribute('aria-label', label) } }} className="text-input" type="text" inputMode="text" value={draft} onChange={(event) => update(event.target.value)} onBlur={() => { if (commitValidOnly) setDraft(value) }} placeholder={type === 'date' ? '年-月-日' : '时:分'} pattern={type === 'date' ? '\d{4}-\d{2}-\d{2}' : '([01]\d|2[0-3]):[0-5]\d'} {...props} />
     <Popover.Root open={open} onOpenChange={(next) => { if (next) setTimeDraft({ hour, minute }); setOpen(next) }}>
-      <Popover.Trigger className="themed-calendar-trigger" type="button" disabled={props.disabled} aria-label={type === 'date' ? '打开日期选择' : '打开时间选择'}>{type === 'date' ? '▦' : '◷'}</Popover.Trigger>
+      <Popover.Trigger className="themed-calendar-trigger" type="button" disabled={props.disabled} aria-label={type === 'date' ? '打开日期选择' : '打开时间选择'}>{type === 'date' ? <CalendarDays size={17} strokeWidth={2} aria-hidden="true" /> : <Clock3 size={17} strokeWidth={2} aria-hidden="true" />}</Popover.Trigger>
       <Popover.Portal container={container}>
         <Popover.Content className="themed-date-popover" sideOffset={8} collisionPadding={10} aria-label={type === 'date' ? '选择日期' : '选择时间'} onEscapeKeyDown={(event) => { event.preventDefault(); setOpen(false) }}>
+          <header className="themed-popover-header">
+            <div><span>{type === 'date' ? '日期' : '时间'}</span><b>{type === 'date' ? '选择上课日期' : '选择上课时间'}</b></div>
+            <Popover.Close className="themed-popover-close" aria-label="关闭选择"><X size={16} strokeWidth={2.2} aria-hidden="true" /></Popover.Close>
+          </header>
           {type === 'date' ? <DayPicker mode="single" locale={zhCN} autoFocus selected={selected} defaultMonth={selected} disabled={[...(min && readDate(min) ? [{ before: readDate(min)! }] : []), ...(max && readDate(max) ? [{ after: readDate(max)! }] : [])]} onSelect={(date) => { if (date) { update(dateValue(date)); setOpen(false) } }} />
-            : <div className="themed-time-picker"><h3>选择上课时间</h3><div>
+            : <div className="themed-time-picker"><h3>上课时间</h3><div>
               <ValueSelect aria-label="小时" value={timeDraft.hour} onValueChange={(next) => setTimeDraft((current) => ({ ...current, hour: next }))}><option value="">时</option>{Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0')).map((item) => <option key={item} value={item}>{item} 时</option>)}</ValueSelect>
               <ValueSelect aria-label="分钟" value={timeDraft.minute} onValueChange={(next) => setTimeDraft((current) => ({ ...current, minute: next }))}><option value="">分</option>{Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0')).map((item) => <option key={item} value={item}>{item} 分</option>)}</ValueSelect>
             </div><button type="button" className="primary-button" disabled={!timeDraft.hour || !timeDraft.minute} onClick={() => { update(timeDraft.hour + ':' + timeDraft.minute); setOpen(false) }}>完成</button></div>}
-          <Popover.Close className="themed-popover-close" aria-label="关闭选择">×</Popover.Close>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

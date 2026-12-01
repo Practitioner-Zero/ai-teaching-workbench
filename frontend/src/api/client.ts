@@ -212,6 +212,10 @@ export const compensationRuleApi = {
 export const agentApi = {
   conversations: (workspaceId: string, offset = 0, signal?: AbortSignal) => apiRequest<AgentHistoryPage<AgentConversationSummary>>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/conversations?offset=${offset}`, { signal }),
   history: (workspaceId: string, conversationId: string, offset = 0, signal?: AbortSignal) => apiRequest<AgentHistoryPage<AgentHistoryTurn>>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/conversations/${encodeURIComponent(conversationId)}?offset=${offset}`, { signal }),
+  rewind: (workspaceId: string, conversationId: string, requestId: string) => apiRequest<{ removed: number }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/conversations/${encodeURIComponent(conversationId)}/rewind`, {
+    method: 'POST',
+    body: JSON.stringify({ requestId }),
+  }),
   status: (request: AgentRunIdentity, signal?: AbortSignal) => apiRequest<AgentRunSnapshot>('/api/agent/runs/status', {
     method: 'POST', body: JSON.stringify(request), signal,
   }),
@@ -255,9 +259,35 @@ export const knowledgeRuleApi = {
     method: 'POST',
     body: JSON.stringify(request),
   }),
+  createBatch: (workspaceId: string, items: CreateKnowledgeRuleRequest[]) => apiRequest<KnowledgeRule[]>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/knowledge-rules/batch`, {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  }),
   update: (workspaceId: string, ruleId: string, request: UpdateKnowledgeRuleRequest) => apiRequest<KnowledgeRule>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/knowledge-rules/${encodeURIComponent(ruleId)}`, {
     method: 'PATCH',
     body: JSON.stringify(request),
+  }),
+  delete: (workspaceId: string, ruleId: string) => apiRequest<void>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/knowledge-rules/${encodeURIComponent(ruleId)}`, {
+    method: 'DELETE',
+  }),
+}
+
+export const knowledgeStudioApi = {
+  status: (workspaceId: string) => apiRequest<KnowledgeIndexStatus>('/api/agent/knowledge/status', {
+    method: 'POST',
+    body: JSON.stringify({ workspaceId }),
+  }),
+  sync: (workspaceId: string) => apiRequest<KnowledgeSyncResult>('/api/agent/knowledge/sync', {
+    method: 'POST',
+    body: JSON.stringify({ workspaceId }),
+  }),
+  search: (workspaceId: string, query: string) => apiRequest<KnowledgeSearchTestResult>('/api/agent/knowledge/search', {
+    method: 'POST',
+    body: JSON.stringify({ workspaceId, query }),
+  }),
+  parseFile: (workspaceId: string, filename: string, contentBase64: string, visionMode: 'vlm' | 'ocr' = 'vlm') => apiRequest<KnowledgeDocumentParseResult>('/api/agent/knowledge/parse-file', {
+    method: 'POST',
+    body: JSON.stringify({ workspaceId, filename, contentBase64, visionMode }),
   }),
 }
 
@@ -308,6 +338,10 @@ import type {
   CreateKnowledgeRuleRequest,
   KnowledgeRule,
   UpdateKnowledgeRuleRequest,
+  KnowledgeIndexStatus,
+  KnowledgeSyncResult,
+  KnowledgeSearchTestResult,
+  KnowledgeDocumentParseResult,
   AuthMe,
   AuthCredentials,
   CreateLessonGroupRequest,

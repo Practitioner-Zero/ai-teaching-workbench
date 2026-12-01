@@ -41,6 +41,12 @@ public interface AgentMemoryMapper {
             """)
     void deleteTurns(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId);
 
+    @Delete("""
+            DELETE FROM agent_conversation_memory
+            WHERE workspace_id = #{workspaceId} AND conversation_id = #{conversationId}
+            """)
+    void deleteConversation(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId);
+
     @Insert("""
             INSERT INTO agent_conversation_turn (workspace_id, conversation_id, turn_index, role, content)
             VALUES (#{workspaceId}, #{conversationId}, #{turnIndex}, #{role}, #{content})

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Asset studio</title>
+  <style>
+    html, body { margin: 0; background: transparent; }
+    #stage { width: 512px; height: 512px; display: block; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage"></div>
+  <script type="module" src="./scene.js"></script>
+</body>
+</html>

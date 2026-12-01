@@ -1,4 +1,5 @@
 import type { LessonView } from '../api/types'
+import { Check, ChevronRight } from 'lucide-react'
 import { dateKeyFromInstant, formatTime } from '../lib/format'
 import { getLessonStage, lessonStageLabel } from '../lib/lessonPresentation'
 import { useNow } from '../lib/useNow'
@@ -36,7 +37,12 @@ export function LessonCard({
 
   return (
     <article className={`lesson-card ${selected ? 'is-selected' : ''}`}>
-      {selectionMode && stage === 'awaitingRecord' && <label className="lesson-selection"><input type="checkbox" checked={selected} onChange={() => onToggleSelection?.(lesson)} /><span>选择</span></label>}
+      {selectionMode && stage === 'awaitingRecord' && (
+        <label className="lesson-selection">
+          <input type="checkbox" checked={selected} onChange={() => onToggleSelection?.(lesson)} />
+          <span>选择</span>
+        </label>
+      )}
       <div className="lesson-clock">
         {showDate && <span>{dateKeyFromInstant(lesson.plannedStartAt, timeZone).slice(5).replace('-', '/')}</span>}
         <b>{formatTime(lesson.plannedStartAt, timeZone)}</b>
@@ -49,13 +55,12 @@ export function LessonCard({
             {lessonStageLabel[stage]}
           </span>
         </div>
-        <p>{lesson.lessonType === 'ONE_TO_ONE' ? '一对一' : `班课 · 计划 ${lesson.participants.length} 人`}</p>
-        <small>{participantNames}</small>
+        <p>{lesson.lessonType === 'ONE_TO_ONE' ? '一对一' : `班课 · ${lesson.participants.length} 人`} · {participantNames}</p>
       </div>
       {!selectionMode && (canConfirm || canManage || onOpenDetails) && (
         <div className="lesson-actions">
-          {onOpenDetails && <button className="lesson-action" type="button" onClick={() => onOpenDetails(lesson)}>详情</button>}
-          {canConfirm && <button className="lesson-action primary" type="button" onClick={() => onConfirm?.(lesson)}>记录上课结果</button>}
+          {onOpenDetails && <button className="lesson-action" type="button" onClick={() => onOpenDetails(lesson)}>详情<ChevronRight size={14} aria-hidden="true" /></button>}
+          {canConfirm && <button className="lesson-action primary" type="button" onClick={() => onConfirm?.(lesson)}><Check size={14} strokeWidth={2.3} aria-hidden="true" />记录上课结果</button>}
           {!onOpenDetails && onEdit && lesson.status === 'SCHEDULED' && <button className="lesson-action" type="button" onClick={() => onEdit(lesson)}>调整</button>}
           {!onOpenDetails && onCancel && lesson.status === 'SCHEDULED' && <button className="lesson-action danger" type="button" onClick={() => onCancel(lesson)}>取消</button>}
           {!onOpenDetails && onEndRecurring && lesson.status === 'SCHEDULED' && lesson.recurringScheduleId && <button className="lesson-action" type="button" onClick={() => onEndRecurring(lesson)}>结束周期</button>}

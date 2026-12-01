@@ -4,6 +4,14 @@ import { AIMessage, mapChatMessagesToStoredMessages } from '@langchain/core/mess
 import { AgentService, type AgentChatRequest, type AgentChatResponse, type AgentInvocationRequest } from '../agent/agent.service.js';
 import { type AgentRunStore, type DurableResult, type RunClaim, createHttpRunStore, parseDurableResult } from './run-store.js';
 import { candidateKey } from '../orchestration/tool-results.js';
+import { compactConversationMemory } from '../context/memory-compaction.js';
+import { createModelRuntime } from '../models/model-runtime.js';
+import { coordinateTeaching } from '../orchestration/teaching-coordinator.js';
+import { extractToolResults } from '../orchestration/tool-results.js';
+import { continueAfterApproval, requireResolvedParticipants, resolveStudent, resolveStudentTool } from '../orchestration/schedule-student.js';
+import { createTeachingGraph } from '../orchestration/teaching-graph.js';
+import { tool } from '@langchain/core/tools';
+import { z } from 'zod';
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
 const conversationId = '22222222-2222-4222-8222-222222222222';
@@ -66,6 +74,105 @@ function fixture() {
   };
   return { store, rows };
 }
+
+test('unknown student waits for durable approval and resumes the same schedule after restart', async () => {
+  const { store } = fixture();
+  const source = '明天下午两点给测试学生排一小时数学一对一，再查一下本月课时';
+  const requests = ['给测试学生排一对一数学', '查本月课时'];
+  const candidateId = crypto.randomUUID();
+  const studentId = crypto.randomUUID();
+  const lessonId = crypto.randomUUID();
+  const subjectId = crypto.randomUUID();
+  const unrelatedId = crypto.randomUUID();
+  const prepared: string[] = [];
+  const invoked: string[] = [];
+  let catalogResolutions = 0;
+  let approved = false;
+  const makeService = () => new AgentService({ runStore: store,
+    readCreatedStudent: async (workspace, candidate) => {
+      assert.equal(workspace, workspaceId);
+      assert.equal(candidate, candidateId);
+      return approved ? studentId : undefined;
+    },
+    invokeAgent: async (request, _memory, _trace, _cookie, control) => {
+      assert.equal(request.message, source);
+      const result = await coordinateTeaching({ requests, signal: new AbortController().signal,
+        persistence: control!.coordinatorPersistence,
+        plan: async () => ({ assignments: [{ requestIndex: 0, role: 'schedule' }, { requestIndex: 1, role: 'summary' }] }),
+        prepareStudent: async (student) => {
+          prepared.push(student.name);
+          return { id: candidateId, status: 'READY_FOR_CONFIRMATION', expiresAt: '2030-01-01T00:00:00Z',
+            preview: { type: 'CREATE_STUDENT', entityLabel: '学生', afterDisplay: student.name, afterStatus: 'ACTIVE' } };
+        },
+        execute: async (task, role, persistence) => {
+          invoked.push(role);
+          const resolve = tool(({ name }) => {
+            catalogResolutions++;
+            return JSON.stringify(resolveStudent(name, []));
+          }, { name: resolveStudentTool, description: 'Fixture student lookup', schema: z.object({ name: z.string() }) });
+          const schedule = tool(({ participants }) => {
+            requireResolvedParticipants(participants, persistence.checkpoint?.resolvedStudentIds ?? []);
+            return JSON.stringify({ kind: 'LESSON_CANDIDATE', candidate: { id: lessonId, status: 'READY_FOR_CONFIRMATION',
+              expiresAt: '2030-01-01T00:00:00Z', preview: { subject: { id: subjectId, name: '数学' }, lessonType: 'ONE_TO_ONE',
+                participants: [{ id: studentId, displayName: '测试学生' }], plannedStartAt: '2029-01-01T14:00:00+08:00', plannedDurationMinutes: 60 } } });
+          }, { name: 'create_lesson_candidate', description: 'Fixture lesson', schema: z.object({ participants: z.array(z.string()) }) });
+          const graph = createTeachingGraph({ invoke: async messages => {
+            if (role === 'summary') return new AIMessage('本月课时查询结果');
+            const last = messages.at(-1);
+            if (!persistence.checkpoint || last?.getType() === 'human') return new AIMessage({ content: '',
+              tool_calls: [{ name: resolve.name, id: persistence.checkpoint ? 'resolve-again' : 'resolve-student', args: { name: '测试学生' } }] });
+            if (last?.name === schedule.name) return new AIMessage('排课已准备，请确认');
+            assert.deepEqual(persistence.checkpoint.resolvedStudentIds, [studentId]);
+            assert.deepEqual(JSON.parse(String(last?.content)), { kind: 'STUDENT_FOUND', studentId });
+            assert.throws(() => requireResolvedParticipants([unrelatedId], persistence.checkpoint!.resolvedStudentIds!));
+            return new AIMessage({ content: '', tool_calls: [{ name: schedule.name, id: 'prepare-lesson', args: { participants: [studentId] } }] });
+          } }, [resolve, schedule], '', persistence);
+          return graph.invoke({ messages: persistence.checkpoint ? [] : [{ role: 'user', content: task }] });
+        },
+      });
+      const extracted = extractToolResults(result.messages, request.answeredQuestionIds);
+      await control!.preparationPersistence?.save({ clarification: extracted.clarification,
+        bindings: extracted.clarificationBindings, questionIds: extracted.questionIds,
+        questionTargets: extracted.questionIds.map(id => ({ taskId: 'task_1', questionId: id })),
+        targetTaskIds: extracted.questionIds.length ? ['task_1'] : [],
+      });
+      return { answer: String(result.messages.at(-1)?.content), clarification: extracted.clarification, candidates: extracted.candidates };
+    },
+  });
+  const initial = await makeService().handleChat(input(source), headers);
+  assert.equal(initial.status, 200);
+  assert.equal((initial.body as AgentChatResponse).clarification?.fields[0].studentResolution?.type, 'CHOOSE_STUDENT');
+  assert.equal((initial.body as AgentChatResponse).candidates?.length, 0);
+  assert.equal((await makeService().handleChat(input('不明确的补充'), headers)).status, 422);
+
+  const askToCreate = await makeService().handleChat(input('新增该学生'), headers);
+  assert.equal(askToCreate.status, 200);
+  const waiting = askToCreate.body as AgentChatResponse;
+  assert.deepEqual(waiting.candidates?.map(candidate => candidate.id), [candidateId]);
+  assert.ok(waiting.clarification);
+  const reply = () => ({ ...input('继续原来的排课'), clarification: {
+    questionId: waiting.clarification!.questionId, values: { student_approval: continueAfterApproval },
+  } });
+  const early = await makeService().handleChat(reply(), headers);
+  assert.equal(early.status, 409);
+  assert.ok('code' in early.body && early.body.code === 'AGENT_STUDENT_APPROVAL_REQUIRED');
+  assert.deepEqual(invoked, ['schedule', 'summary']);
+
+  approved = true;
+  const resume = reply();
+  const completed = await makeService().handleChat(resume, headers);
+  assert.equal(completed.status, 200);
+  assert.deepEqual(await makeService().handleChat(resume, headers).then(result => result.body), JSON.parse(JSON.stringify(completed.body)));
+  const result = completed.body as AgentChatResponse;
+  const lesson = result.candidates?.find(candidate => candidate.kind === 'LESSON');
+  assert.deepEqual(lesson?.preview.participants.map(participant => participant.id), [studentId]);
+  assert.equal(lesson?.status, 'READY_FOR_CONFIRMATION');
+  assert.match(result.answer, /本月课时查询结果/);
+  assert.equal(result.clarification, undefined);
+  assert.deepEqual(prepared, ['测试学生']);
+  assert.deepEqual(invoked, ['schedule', 'summary', 'schedule']);
+  assert.equal(catalogResolutions, 1);
+});
 
 test('durable replay survives a runtime restart without another model invocation', async () => {
   const { store } = fixture(); let calls = 0;
@@ -134,16 +241,19 @@ test('recovery freezes the original context and compacts memory without reloadin
   assert.equal(calls, 0);
   rows.get(workspaceId + ':' + request.requestId)!.leaseUntil = new Date(0).toISOString();
   const restarted = new AgentService({ runStore: store, memoryStore: { ...memoryStore,
-    load: async () => { throw new Error('Recovery must not load a different context'); } }, invokeAgent });
+    load: async () => { throw new Error('Recovery must not load a different context'); } }, invokeAgent,
+    compactMemory: (memory, turns) => compactConversationMemory(memory, turns, async source => {
+      assert.equal(source.previousSummary, 'Earlier summary');
+      assert.deepEqual(source.turns.map(turn => turn.content), ['Turn 0', 'Turn 1', 'Turn 2', 'Turn 3']);
+      return { summary: { topics: ['Earlier discussion'], unresolved: ['Time still needs confirmation'] } };
+    }) });
   assert.equal((await restarted.handleResume(identityOf(request), headers)).status, 200);
   assert.equal(loads, 1); assert.equal(calls, 1); assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].preferences, originalMemory.preferences);
   assert.equal(writes[0].recentTurns.length, 6);
   assert.equal(writes[0].recentTurns[0].content, 'Turn 4');
   assert.equal(writes[0].recentTurns.at(-1)?.content, 'This month is ready');
-  assert.match(writes[0].summary, /Earlier summary/);
-  assert.match(writes[0].summary, /Turn 0/);
-  assert.match(writes[0].summary, /Turn 3/);
+  assert.deepEqual(JSON.parse(writes[0].summary).summary, { topics: ['Earlier discussion'], unresolved: ['Time still needs confirmation'] });
   assert.ok(writes[0].summary.length <= 2000);
 });
 
@@ -170,6 +280,106 @@ test('resume retains the complete original demand and all clarification answers'
   rows.get(workspaceId + ':' + request.requestId)!.leaseUntil = new Date(0).toISOString();
   const result = await new AgentService({ runStore: store, invokeAgent }).handleResume(identityOf(request), headers);
   assert.equal(result.status, 200); assert.equal(calls, 1);
+});
+
+test('summary failure preserves business results, reports memory unavailability and never saves incomplete memory', async () => {
+  const { store } = fixture(); let calls = 0; let writes = 0;
+  const service = new AgentService({ runStore: store,
+    memoryStore: { load: async () => ({ summary: '', recentTurns: [], preferences: [] }), save: async () => { writes++; } },
+    invokeAgent: async () => { calls++; return { answer: 'All requested operations prepared' }; },
+    compactMemory: async () => { throw new Error('PRIVATE_PROVIDER_ERROR'); } });
+  const request = input();
+  const result = await service.handleChat(request, headers);
+  assert.equal(result.status, 200);
+  assert.equal((result.body as AgentChatResponse).answer, 'All requested operations prepared');
+  assert.deepEqual((result.body as AgentChatResponse).notices, ['MEMORY_SAVE_UNAVAILABLE']);
+  assert.doesNotMatch(JSON.stringify(result.body), /PRIVATE_/);
+  assert.deepEqual((await service.handleChat(request, headers)).body, result.body);
+  assert.equal(calls, 1); assert.equal(writes, 0);
+});
+
+test('interruption after freezing business results resumes without rerunning business steps or resetting summary budget', async () => {
+  const { store, rows } = fixture(); const request = input();
+  let calls = 0; let summaries = 0; let writes = 0;
+  const options = { runStore: store,
+    memoryStore: { load: async () => ({ summary: '', recentTurns: [], preferences: [] }), save: async () => { writes++; } },
+    invokeAgent: async () => { calls++; return { answer: 'Prepared once' }; },
+    compactMemory: async (memory: Parameters<typeof compactConversationMemory>[0], turns: Parameters<typeof compactConversationMemory>[1],
+      _input: AgentChatRequest, _trace: string, control: import('../agent/stream-contract.js').InvocationControl) => {
+      const runtime = createModelRuntime({ traceId: 't', workspaceId, requestId: request.requestId, model: 'fixture',
+        signal: control.signal!, log: () => {}, persistence: control.budgetPersistence });
+      return runtime.invoke('summary', async () => {
+        summaries++;
+        if (summaries === 1) throw Object.assign(new Error('Simulated checkpoint interruption'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
+        assert.equal(control.budgetPersistence?.checkpoint?.attempts, 1);
+        return compactConversationMemory(memory, turns);
+      });
+    } };
+  assert.equal((await new AgentService(options).handleChat(request, headers)).status, 502);
+  const row = rows.get(workspaceId + ':' + request.requestId)!;
+  const saved = JSON.parse(row.checkpointJson!);
+  assert.ok(saved.final); assert.equal(saved.budget.attempts, 1); assert.equal(writes, 0);
+  row.leaseUntil = new Date(0).toISOString();
+  const result = await new AgentService(options).handleResume(identityOf(request), headers);
+  assert.equal(result.status, 200); assert.equal(calls, 1); assert.equal(summaries, 2); assert.equal(writes, 1);
+  assert.equal(JSON.parse(row.checkpointJson!).budget.attempts, 2);
+});
+
+test('summary cancellation retains a recoverable business result and durable budget', async () => {
+  const { store, rows } = fixture(); const request = input(); const entered = deferred(); const release = deferred();
+  let calls = 0; let summaries = 0;
+  const options = { runStore: store, invokeAgent: async () => { calls++; return { answer: 'Prepared' }; },
+    compactMemory: async (memory: Parameters<typeof compactConversationMemory>[0], turns: Parameters<typeof compactConversationMemory>[1],
+      _input: AgentChatRequest, _trace: string, control: import('../agent/stream-contract.js').InvocationControl) => {
+      const runtime = createModelRuntime({ traceId: 't', workspaceId, requestId: request.requestId, model: 'fixture',
+        signal: control.signal!, log: () => {}, persistence: control.budgetPersistence });
+      return runtime.invoke('summary', async () => {
+        if (++summaries === 1) { entered.resolve(); await release.promise; control.signal!.throwIfAborted(); }
+        return compactConversationMemory(memory, turns);
+      });
+    } };
+  const first = new AgentService(options); const pending = first.handleChat(request, headers);
+  await entered.promise;
+  try { assert.equal(await runState(first, identityOf(request), true), 'STOPPING'); }
+  finally { release.resolve(); }
+  assert.equal((await pending).status, 502);
+  const row = rows.get(workspaceId + ':' + request.requestId)!;
+  assert.equal(row.state, 'RUNNING'); assert.equal(JSON.parse(row.checkpointJson!).budget.attempts, 1);
+  row.leaseUntil = new Date(0).toISOString();
+  const result = await new AgentService(options).handleResume(identityOf(request), headers);
+  assert.equal(result.status, 200); assert.equal(calls, 1); assert.equal(summaries, 2);
+  assert.equal(JSON.parse(row.checkpointJson!).budget.attempts, 2);
+});
+
+test('frozen compacted memory is reused after lost completion without another summary', async () => {
+  const { store, rows } = fixture(); const request = input(); let summaries = 0; let calls = 0;
+  const complete = store.complete; let fail = true;
+  store.complete = async (...args) => { if (fail) { fail = false; throw new Error('Lost completion'); } return complete(...args); };
+  const options = { runStore: store, invokeAgent: async () => { calls++; return { answer: 'Prepared' }; },
+    compactMemory: async (memory: Parameters<typeof compactConversationMemory>[0], turns: Parameters<typeof compactConversationMemory>[1]) => {
+      summaries++; return compactConversationMemory(memory, turns);
+    } };
+  assert.equal((await new AgentService(options).handleChat(request, headers)).status, 502);
+  rows.get(workspaceId + ':' + request.requestId)!.leaseUntil = new Date(0).toISOString();
+  assert.equal((await new AgentService(options).handleResume(identityOf(request), headers)).status, 200);
+  assert.equal(summaries, 1); assert.equal(calls, 1);
+});
+
+test('memory authorization and service identity failures cannot be disguised as optional memory notices', async () => {
+  for (const stage of ['load', 'summary', 'save'] as const) {
+    for (const [status, code, expected] of [[401, 'UNAUTHENTICATED', 401], [403, 'WORKSPACE_FORBIDDEN', 403],
+      [503, 'AGENT_SERVICE_UNAVAILABLE', 503], [403, 'AGENT_SERVICE_FORBIDDEN', 503]] as const) {
+      const { store } = fixture();
+      const fail = () => { throw Object.assign(new Error('PRIVATE_IDENTITY'), { status, code }); };
+      const result = await new AgentService({ runStore: store, invokeAgent: async () => ({ answer: 'Prepared' }),
+        memoryStore: { load: async () => stage === 'load' ? fail() : ({ summary: '', recentTurns: [], preferences: [] }),
+          save: async () => { if (stage === 'save') fail(); } },
+        compactMemory: async (memory, turns) => stage === 'summary' ? fail() : compactConversationMemory(memory, turns),
+      }).handleChat(input(), headers);
+      assert.equal(result.status, expected, stage + ':' + code);
+      assert.doesNotMatch(JSON.stringify(result.body), /PRIVATE_IDENTITY|MEMORY_SAVE_UNAVAILABLE/);
+    }
+  }
 });
 
 test('resume authorization and CSRF precede storage and preserve internal versus user errors', async () => {

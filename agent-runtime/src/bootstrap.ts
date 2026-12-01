@@ -11,7 +11,7 @@ export async function bootstrapNestAgent(options: {
 }): Promise<NestFastifyApplication<any>> {
   const nestApp = await NestFactory.create<NestFastifyApplication<any>>(
     AppModule.register(options.serviceOptions),
-    new FastifyAdapter({ bodyLimit: 16 * 1024 }),
+    new FastifyAdapter({ bodyLimit: 22 * 1024 * 1024 }),
     { logger: ["log", "warn", "error"] },
   );
   nestApp.enableCors({
@@ -24,6 +24,10 @@ export async function bootstrapNestAgent(options: {
       || origin === "ionic://localhost",
     credentials: true,
   });
-  await nestApp.listen(options.port, options.host);
+  try { await nestApp.listen(options.port, options.host); }
+  catch (error) {
+    await nestApp.close();
+    throw error;
+  }
   return nestApp;
 }

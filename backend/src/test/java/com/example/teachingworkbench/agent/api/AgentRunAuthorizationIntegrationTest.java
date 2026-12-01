@@ -96,6 +96,19 @@ class AgentRunAuthorizationIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content(resume))
                 .andExpect(status().isConflict());
         jdbc.update("UPDATE agent_run SET lease_until=DATEADD(SECOND,-1,CURRENT_TIMESTAMP) WHERE request_id=?", requestId);
+        // Expired owners cannot extend their own lease or finish before a replacement claims it.
+        mvc.perform(put(endpoint + "/{id}/checkpoint", requestId).cookie(owner)
+                        .header("X-Requested-With", "XMLHttpRequest").header(HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("ownerToken", ownerToken,
+                                "expectedVersion", 1, "checkpointJson", "{}"))))
+                .andExpect(status().isConflict());
+        mvc.perform(put(endpoint + "/{id}/result", requestId).cookie(owner)
+                        .header("X-Requested-With", "XMLHttpRequest").header(HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("ownerToken", ownerToken,
+                                "state", "COMPLETED", "resultJson", "{}"))))
+                .andExpect(status().isConflict());
         String recovered = mvc.perform(post(endpoint + "/{id}/resume", requestId).cookie(owner)
                         .header("X-Requested-With", "XMLHttpRequest").header(HEADER, TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content(resume))

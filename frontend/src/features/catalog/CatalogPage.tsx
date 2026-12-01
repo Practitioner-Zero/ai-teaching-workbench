@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Plus } from 'lucide-react'
 import { catalogApi, workspaceApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
@@ -36,9 +37,9 @@ export function CatalogPage({ kind }: { kind: CatalogKind }) {
   return (
     <>
       <Header title={kind === 'students' ? '学生管理' : '科目管理'} subtitle={kind === 'students' ? '维护排课名单，不删除历史课程' : '维护授课科目，停用后不再用于新排课'} backTo="/settings" />
-      <section className="catalog-summary">
-        <div><span>{kind === 'students' ? '在教学生' : '启用科目'}</span><b>{activeItems.length}</b></div>
-        <button className="primary-button" type="button" onClick={() => setEditing(null)}>＋ {kind === 'students' ? '新增学生' : '新增科目'}</button>
+      <section className="catalog-summary catalog-summary-v3">
+        <div><span>{kind === 'students' ? '在教学生' : '启用科目'}</span><b>{activeItems.length}</b><small>{kind === 'students' ? '位学生可正常排课' : '个科目可用于排课'}</small></div>
+        <button className="catalog-add-button" type="button" onClick={() => setEditing(null)}><Plus size={17} aria-hidden="true" />{kind === 'students' ? '新增学生' : '新增科目'}</button>
       </section>
       {items.length === 0 ? (
         <EmptyState title={kind === 'students' ? '先添加第一位学生' : '先添加第一个科目'} description="添加后即可在单次排课和周期排课中选择。" action={<button className="primary-button" type="button" onClick={() => setEditing(null)}>立即添加</button>} />
@@ -55,10 +56,10 @@ export function CatalogPage({ kind }: { kind: CatalogKind }) {
 
 function CatalogGroup({ title, items, kind, onEdit, muted = false }: { title: string; items: CatalogItem[]; kind: CatalogKind; onEdit: (item: CatalogItem) => void; muted?: boolean }) {
   if (items.length === 0) return null
-  return <section className={muted ? 'catalog-group is-muted' : 'catalog-group'}><div className="section-title"><h2>{title}</h2><span className="muted">{items.length} 项</span></div><div className="catalog-list">{items.map((item) => {
+  return <section className={muted ? 'catalog-group is-muted' : 'catalog-group'}><div className="catalog-group-heading"><div><span>{muted ? '历史资料' : '当前名单'}</span><h2>{title}</h2></div><b>{items.length}</b></div><div className="catalog-list catalog-list-v3">{items.map((item) => {
     const student = kind === 'students' ? item as StudentOption : undefined
     const name = student ? student.displayName : (item as SubjectOption).name
-    return <button type="button" key={item.id} onClick={() => onEdit(item)}><span className="catalog-monogram" aria-hidden="true">{name.slice(0, 1)}</span><span className="catalog-item-copy"><b>{name}</b><small>{student?.disambiguationNote || (item.status === 'ACTIVE' ? '可用于新排课' : '保留历史记录')}</small></span><span className="catalog-edit-label">编辑</span></button>
+    return <button type="button" key={item.id} onClick={() => onEdit(item)}><span className="catalog-monogram" aria-hidden="true">{name.slice(0, 1)}</span><span className="catalog-item-copy"><b>{name}</b><small>{student?.disambiguationNote || (item.status === 'ACTIVE' ? '可用于新排课' : '保留历史记录')}</small></span><span className="catalog-edit-label"><span>编辑</span><ChevronRight size={16} aria-hidden="true" /></span></button>
   })}</div></section>
 }
 
