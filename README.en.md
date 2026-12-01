@@ -15,10 +15,10 @@ Start with [local development](#local-development), or jump to [model setup](#mo
 - **Scheduling:** students, subjects, saved groups, one-off and recurring lessons, individual and group classes, conflict checks, rescheduling and cancellation.
 - **Teaching records:** confirm actual duration, attendance and exceptions, including batch confirmation.
 - **Compensation:** daily, weekly and monthly records; configurable base salary, included teaching hours, individual rates and group-size rate tiers.
-- **AI interaction:** streaming responses, new and historical conversations, clarification forms, proposed changes and execution feedback.
-- **Mobile interface:** three switchable themes, a scheduling calendar, date pickers and bottom sheets.
+- **AI interaction:** streaming responses, new and historical conversations, in-place prompt editing with conversation/memory rewind and regeneration, clarification forms, proposed changes and execution feedback.
+- **Mobile interface:** frosted-glass visual system (semi-transparent photographic ambience, lightweight 3D glass models and three switchable themes), scheduling calendar, date pickers and bottom sheets.
 - **Agent harness:** domain routing, LangGraph role-based handoffs and tool execution, shared call budgets, cancellation, durable checkpoints, memory and context management.
-- **Rule retrieval:** confirmed teacher-provided rules, with optional Ollama embeddings, Milvus, LlamaIndex BM25, RRF fusion and local reranking.
+- **Teaching knowledge base & multimodal retrieval:** integrated into the mobile Settings view for managing agreements and institutional handouts; supports direct upload of **PDF / Word / Excel / screenshots**, table-header-preserving chunking, local **Qwen2.5-VL-3B multimodal understanding + RapidOCR** dual-engine parsing, one-click index sync and live recall testing; optional Ollama embeddings, Milvus, LlamaIndex BM25, RRF fusion and local reranking.
 
 Compensation estimates support personal reconciliation and are not official payslips. The current scope is an individual employed teacher’s workspace, rather than an institution management suite, parent portal or general document knowledge base.
 
@@ -46,6 +46,7 @@ Spring Boot handles authentication, workspace permissions, lessons, compensation
 | Agent runtime | Node.js 20, NestJS 11, Fastify, LangGraph, LangChain |
 | Optional queue and tracing | Redis, BullMQ, OpenTelemetry OTLP |
 | Optional retrieval | Ollama, Milvus, LlamaIndex BM25, FastAPI, local reranker |
+| Local document & multimodal parser | FastAPI (`doc-parser/`), PyMuPDF, python-docx, openpyxl, Ollama `qwen2.5vl:3b`, RapidOCR |
 
 ## Repository layout
 
@@ -61,6 +62,7 @@ agent-runtime/
   src/orchestration/      Agent graphs, role coordination and tools
   src/retrieval/          Rule retrieval, reranking and evaluations
   scripts/llama_retrieval/ Python BM25 service and tests
+doc-parser/               Local document parser (PDF/Word/Excel) & Qwen2.5-VL + RapidOCR vision service
 reranker/                 Local reranking service
 shared/                   Shared contracts
 design/                   Editable designs and assets
@@ -152,6 +154,7 @@ Run the following commands from the repository root. Manual scheduling does not 
 | Interpret requests, generate replies and call tools | Remote OpenAI-compatible API; DeepSeek example | Model provider; configure its API URL and key locally |
 | Embed teacher rules and queries | Ollama + BGE-M3, 1024 dimensions | Local Ollama service |
 | Reorder retrieved rules | BAAI/bge-reranker-v2-m3 | Local Python / FastAPI service, currently CPU inference |
+| Understand charts, diagrams, scans and screenshots | Ollama `qwen2.5vl:3b` (multimodal VLM) + RapidOCR (fast text OCR) | Local Ollama (`11434`) + `doc-parser` FastAPI (`18083`) |
 
 Milvus is a vector database. LlamaIndex BM25 is a lexical retrieval component. Neither requires model weights. BGE-M3 cannot replace the chat model.
 
