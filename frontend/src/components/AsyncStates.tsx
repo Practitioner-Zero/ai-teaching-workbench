@@ -24,7 +24,7 @@ function StatePanel({ title, description, action, traceId, variant = 'empty' }: 
   )
 }
 
-export function LoadingState({ label = '正在读取课程与统计信息…' }: { label?: string }) {
+export function LoadingState({ label = '马上就好，别急…' }: { label?: string }) {
   return (
     <section className="async-state async-state-loading" aria-busy="true" aria-live="polite">
       <div className="glass-skeleton-stack" aria-hidden="true">
@@ -33,7 +33,7 @@ export function LoadingState({ label = '正在读取课程与统计信息…' }:
         <span className="skeleton-row"><i /><i /></span>
       </div>
       <div className="async-state-copy">
-        <h2>正在整理教学账本</h2>
+        <h2>翻开账本中</h2>
         <p>{label}</p>
       </div>
     </section>
@@ -41,15 +41,15 @@ export function LoadingState({ label = '正在读取课程与统计信息…' }:
 }
 
 export function EmptyState({
-  title = '这里还没有记录',
-  description = '完成第一项业务操作后，相关内容会出现在这里。',
+  title = '这里还空着呢',
+  description = '记下第一笔，这里就会慢慢充实起来。',
   action,
 }: Partial<StateProps>) {
   return <StatePanel title={title} description={description} action={action} variant="empty" />
 }
 
 export function ErrorState({
-  message = '请求失败，系统不会使用演示数据掩盖异常。',
+  message = '网络好像开了点小差，点一下重新试试吧。',
   traceId,
   onRetry,
 }: {
@@ -59,11 +59,11 @@ export function ErrorState({
 }) {
   return (
     <StatePanel
-      title="暂时无法读取数据"
+      title="页面有点小卡顿"
       description={message}
       traceId={traceId}
       variant="error"
-      action={onRetry ? <button className="secondary-button" type="button" onClick={onRetry}><RotateCw size={15} aria-hidden="true" />重新加载</button> : undefined}
+      action={onRetry ? <button className="secondary-button" type="button" onClick={onRetry}><RotateCw size={15} aria-hidden="true" />再试一次</button> : undefined}
     />
   )
 }

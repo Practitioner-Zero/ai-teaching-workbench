@@ -157,15 +157,23 @@ export async function coordinateTeaching(options: {
   options.signal.throwIfAborted();
   const messages: BaseMessage[] = [];
   const reports: string[] = [];
+  const multiTask = checkpoint.tasks.length > 1;
+  const stripLeadingHeading = (raw: string, index: number, input: string): string => {
+    const escaped = input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`^(?:${index + 1}\\.\\s*${escaped}\\s*(?:\\r?\\n)+)+`, 'u');
+    return raw.replace(pattern, '').trimStart();
+  };
   for (const [index, task] of checkpoint.tasks.entries()) {
     if (!task.graph || task.status !== 'done')
       throw Object.assign(new Error('Missing worker result'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
     const workerMessages = graphMessages(task.graph);
     messages.push(...workerMessages);
     const last = workerMessages.at(-1);
-    const text = typeof last?.content === 'string' ? last.content : '';
+    const rawText = typeof last?.content === 'string' ? last.content : '';
+    const text = stripLeadingHeading(rawText, index, task.input);
     const failed = workerMessages.some(message => message.getType() === 'tool' && 'status' in message && message.status === 'error');
-    reports.push(`${index + 1}. ${task.input}\n${failed ? '这项有一步未完成，请核对下面的结果后重试。\n' : ''}${text}`);
+    const failureNote = failed ? '这项有一步未完成，请核对下面的结果后重试。\n' : '';
+    reports.push(multiTask ? `${index + 1}. ${task.input}\n${failureNote}${text}` : `${failureNote}${text}`);
   }
   messages.push(new AIMessage(reports.join('\n\n')));
   return { messages };

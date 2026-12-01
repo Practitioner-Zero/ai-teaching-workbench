@@ -4,6 +4,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { CalendarDays, Check, ChartNoAxesColumnIncreasing, ChevronLeft, Palette, Sparkles, Sun, UserRound } from 'lucide-react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import { THEMES, useTheme, type Theme } from '../theme'
+import { AmbientBackdrop } from './GlassArtwork'
 
 export type { Theme }
 
@@ -36,6 +37,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div ref={shell} data-section={section} className={`app-shell theme-${theme}${isAgent ? ' app-shell-agent' : ''}`}>
+      <AmbientBackdrop section={section} />
       <header className="shell-top">
         <Link className="shell-wordmark" to="/">
           <BrandMark />

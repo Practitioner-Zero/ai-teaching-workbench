@@ -9,6 +9,8 @@ import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
 import type { LessonView, RecurringScheduleResponse } from '../../api/types'
 import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStates'
+import { MirrorPhotoShowcase } from '../../components/GlassArtwork'
+import { OrbitalClock3D } from '../../components/Glass3DModels'
 import { FilterPopover } from '../../components/FilterPopover'
 import { LessonCard } from '../../components/LessonCard'
 import { Header } from '../../components/Shell'
@@ -83,10 +85,10 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
     enabled: Boolean(visibleRange) && (!linkedDate || isCalendarDate(linkedDate)),
   })
 
-  if (bootstrapQuery.isPending) return <LoadingState label="正在读取学生、科目和工作区时区…" />
-  if (linkedDate && !isCalendarDate(linkedDate)) return <ErrorState message="链接中的课程日期无效，请从首页重新打开安排。" />
+  if (bootstrapQuery.isPending) return <LoadingState label="正在翻开你的课表…" />
+  if (linkedDate && !isCalendarDate(linkedDate)) return <ErrorState message="这个日期链接好像失效了，回首页重新打开吧。" />
   if (bootstrapQuery.isError) { const error = getRequestError(bootstrapQuery.error); return <ErrorState message={error.message} traceId={error.traceId} onRetry={() => bootstrapQuery.refetch()} /> }
-  if (!bootstrapQuery.data || !selectedDate || !timeZone || !visibleRange) return <ErrorState message="工作区基础数据为空，暂时无法排课。" />
+  if (!bootstrapQuery.data || !selectedDate || !timeZone || !visibleRange) return <ErrorState message="课表资料还没准备好，稍后再试一次。" />
   const lessons = [...(lessonsQuery.data ?? [])].sort((left, right) => left.plannedStartAt.localeCompare(right.plannedStartAt))
   const normalizedKeyword = keyword.trim().toLocaleLowerCase()
   const visibleLessons = lessons.filter((lesson) => {
@@ -108,22 +110,29 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
 
   return <>
     <div ref={top}><Header title="排课日历" /></div>
-    {savedLesson && <section className="saved-lesson-notice" role="status"><div><b>排课已调整</b><p>{dateKeyFromInstant(savedLesson.plannedStartAt, timeZone)} · {formatTime(savedLesson.plannedStartAt, timeZone)} · {savedLesson.subject.name} · {savedLesson.participants.map((student) => student.displayName).join('、')}</p></div><button className="secondary-button" type="button" onClick={() => setSavedLesson(undefined)}>知道了</button></section>}
-    {savedRecurring && <section className="saved-lesson-notice" role="status"><div><b>周期排课已生成 {savedRecurring.createdLessonCount} 节课</b><p>已定位到首节课所在周，可切换日、周、月查看安排。</p></div><button className="secondary-button" type="button" onClick={() => setSavedRecurring(undefined)}>知道了</button></section>}
+    <MirrorPhotoShowcase
+      photo={mode === 'month' ? 'alpine-lake' : mode === 'week' ? 'campus-lawn' : 'sky-trees'}
+      kicker="SCHEDULE / HORIZON"
+      title={modeHeading(selectedDate, mode, bootstrapQuery.data.workspace.weekStartsOn)}
+      meta={visibleLessons.length > 0 ? `这期间排了 ${visibleLessons.length} 节课，轻点卡片随时微调` : '这段时间还没排课，给自己留了点空档'}
+      trailing={<OrbitalClock3D size={72} />}
+    />
+    {savedLesson && <section className="saved-lesson-notice" role="status"><div><b>课表已更新</b><p>{dateKeyFromInstant(savedLesson.plannedStartAt, timeZone)} · {formatTime(savedLesson.plannedStartAt, timeZone)} · {savedLesson.subject.name} · {savedLesson.participants.map((student) => student.displayName).join('、')}</p></div><button className="secondary-button" type="button" onClick={() => setSavedLesson(undefined)}>好的</button></section>}
+    {savedRecurring && <section className="saved-lesson-notice" role="status"><div><b>一口气排好了 {savedRecurring.createdLessonCount} 节课</b><p>已帮你跳到首节课那一周，日/周/月视图都能随时看。</p></div><button className="secondary-button" type="button" onClick={() => setSavedRecurring(undefined)}>好的</button></section>}
     <section className="calendar-command-bar">
       <SegmentedControl.Root className="calendar-period-control" value={mode} onValueChange={(value) => setMode(value as CalendarMode)} size="2" aria-label="日历视图">
         {([['day', '日'], ['week', '周'], ['month', '月']] as const).map(([value, label]) => <SegmentedControl.Item key={value} value={value}>{label}</SegmentedControl.Item>)}
       </SegmentedControl.Root>
-      <div className="calendar-command-actions"><button className="secondary-button" type="button" onClick={() => { setSelectionMode((current) => !current); setBatchSelection([]) }}>{selectionMode ? '退出选择' : '批量确认'}</button><button className="calendar-add-button" type="button" onClick={() => openCreateLesson()}><Plus size={16} strokeWidth={2.3} aria-hidden="true" />排一节课</button></div>
+      <div className="calendar-command-actions"><button className="secondary-button" type="button" onClick={() => { setSelectionMode((current) => !current); setBatchSelection([]) }}>{selectionMode ? '退出多选' : '批量记课'}</button><button className="calendar-add-button" type="button" onClick={() => openCreateLesson()}><Plus size={16} strokeWidth={2.3} aria-hidden="true" />排一节课</button></div>
     </section>
     <div className="calendar-tools">
     <section className="date-navigator ledger-navigator" aria-label="选择日期">
       <button type="button" aria-label="上一段时间" onClick={() => setDate(addDays(selectedDate, -step))}><ChevronLeft size={19} strokeWidth={2.2} aria-hidden="true" /></button>
-      <div className="calendar-date-heading"><span>{modeHeading(selectedDate, mode, bootstrapQuery.data.workspace.weekStartsOn)}</span><small>{visibleLessons.length} 节安排</small><DateTimeControl aria-label="跳转日期" type="date" commitValidOnly value={selectedDate} onValueChange={(next) => { if (isCalendarDate(next)) setDate(next) }} /></div>
+      <div className="calendar-date-heading"><span>{modeHeading(selectedDate, mode, bootstrapQuery.data.workspace.weekStartsOn)}</span><small>{visibleLessons.length} 节课</small><DateTimeControl aria-label="跳转日期" type="date" commitValidOnly value={selectedDate} onValueChange={(next) => { if (isCalendarDate(next)) setDate(next) }} /></div>
       <button type="button" aria-label="下一段时间" onClick={() => setDate(addDays(selectedDate, step))}><ChevronRight size={19} strokeWidth={2.2} aria-hidden="true" /></button>
     </section>
     <section className="calendar-filter-panel" aria-label="日历搜索与筛选">
-      <label className="calendar-search"><Search size={16} strokeWidth={2.2} aria-hidden="true" /><input aria-label="搜索学生或科目" value={keyword} onChange={(event) => { setKeyword(event.target.value); setBatchSelection([]) }} placeholder="搜索学生或科目" /></label>
+      <label className="calendar-search"><Search size={16} strokeWidth={2.2} aria-hidden="true" /><input aria-label="搜索学生或科目" value={keyword} onChange={(event) => { setKeyword(event.target.value); setBatchSelection([]) }} placeholder="找学生、找科目…" /></label>
       <FilterPopover activeCount={activeFilterCount} onClear={clearFilters}>
         <div className="calendar-filter-row">
         <ValueSelect value={studentId} onValueChange={(next) => { setStudentId(next); setBatchSelection([]) }}><option value="">全部学生</option>{bootstrapQuery.data.students.filter((student) => student.status === 'ACTIVE').map((student) => <option key={student.id} value={student.id}>{student.displayName}</option>)}</ValueSelect>
@@ -134,13 +143,13 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
       </FilterPopover>
     </section>
     </div>
-    {lessonsQuery.isPending ? <LoadingState label="正在整理课程账本…" /> : lessonsQuery.isError ? <ErrorState message={getRequestError(lessonsQuery.error).message} onRetry={() => lessonsQuery.refetch()} /> : <>
+    {lessonsQuery.isPending ? <LoadingState label="正在对齐课表…" /> : lessonsQuery.isError ? <ErrorState message={getRequestError(lessonsQuery.error).message} onRetry={() => lessonsQuery.refetch()} /> : <>
       {mode === 'day' && <DayView lessons={selectedLessons} selectedDate={selectedDate} timeZone={timeZone} selectionMode={selectionMode} selectedIds={batchSelection} onToggleSelection={(lesson) => setBatchSelection((current) => current.includes(lesson.id) ? current.filter((id) => id !== lesson.id) : [...current, lesson.id])} onConfirm={setConfirmingLesson} onEdit={setEditingLesson} onCancel={setCancellingLesson} onEndRecurring={setEndingRecurringLesson} onOpenDetails={setDetailLesson} onCreate={() => openCreateLesson()} />}
       {mode === 'week' && <WeekView startDate={visibleRange.fromDate} selectedDate={selectedDate} grouped={grouped} timeZone={timeZone} selectionMode={selectionMode} selectedIds={batchSelection} onToggleSelection={(lesson) => setBatchSelection((current) => current.includes(lesson.id) ? current.filter((id) => id !== lesson.id) : [...current, lesson.id])} onSelect={setDate} onConfirm={setConfirmingLesson} onEdit={setEditingLesson} onCancel={setCancellingLesson} onEndRecurring={setEndingRecurringLesson} onOpenDetails={setDetailLesson} />}
       {mode === 'month' && <MonthView selectedDate={selectedDate} grouped={grouped} timeZone={timeZone} weekStartsOn={bootstrapQuery.data.workspace.weekStartsOn} onSelect={(nextDate) => { setDate(nextDate); setMode('day') }} />}
     </>}
-    {selectionMode && <div className="batch-selection-bar"><span>已选择 {batchSelection.length} 节</span><button className="primary-button" type="button" disabled={batchSelection.length === 0} onClick={() => setBatchConfirmOpen(true)}>继续确认</button></div>}
-    <section className="calendar-secondary-actions"><button type="button" onClick={() => setRecurringOpen(true)}><span className="bento-icon-pill" aria-hidden="true"><Repeat size={16} /></span><b>周期排课</b><small>先预览，再整批生成</small></button><button type="button" onClick={() => { setDate(dateKeyInTimeZone(new Date(), timeZone)); setMode('day') }}><span className="bento-icon-pill" aria-hidden="true"><CalendarCheck2 size={16} /></span><b>回到今天</b><small>查看待确认课程</small></button></section>
+    {selectionMode && <div className="batch-selection-bar"><span>已选 {batchSelection.length} 节</span><button className="primary-button" type="button" disabled={batchSelection.length === 0} onClick={() => setBatchConfirmOpen(true)}>一起确认</button></div>}
+    <section className="calendar-secondary-actions"><button type="button" onClick={() => setRecurringOpen(true)}><span className="bento-icon-pill" aria-hidden="true"><Repeat size={16} /></span><b>周期排课</b><small>每周固定课一键排齐</small></button><button type="button" onClick={() => { setDate(dateKeyInTimeZone(new Date(), timeZone)); setMode('day') }}><span className="bento-icon-pill" aria-hidden="true"><CalendarCheck2 size={16} /></span><b>回到今天</b><small>一键跳回今日课表</small></button></section>
     <CreateLessonSheet open={createOpen} workspaceId={workspaceId} date={selectedDate} bootstrap={bootstrapQuery.data} templateLesson={createTemplate} onClose={() => setCreateOpen(false)} onCreated={(lesson) => { setDate(dateKeyFromInstant(lesson.plannedStartAt, timeZone)); setMode('day'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />
     <RecurringLessonSheet open={recurringOpen} workspaceId={workspaceId} date={selectedDate} bootstrap={bootstrapQuery.data} onClose={() => setRecurringOpen(false)} onCreated={(result) => { setSavedLesson(undefined); setSavedRecurring(result); const first = [...result.lessons].sort((left, right) => left.plannedStartAt.localeCompare(right.plannedStartAt))[0]; if (first) setDate(dateKeyFromInstant(first.plannedStartAt, timeZone)); setMode('week'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />
     <EditLessonSheet lesson={editingLesson} workspaceId={workspaceId} bootstrap={bootstrapQuery.data} onClose={() => setEditingLesson(undefined)} onSaved={(lesson) => { setSavedRecurring(undefined); setSavedLesson(lesson); setDate(dateKeyFromInstant(lesson.plannedStartAt, timeZone)); setMode('day'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />
@@ -153,12 +162,12 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
 }
 
 function DayView({ lessons, selectedDate, timeZone, selectionMode, selectedIds, onToggleSelection, onConfirm, onEdit, onCancel, onEndRecurring, onOpenDetails, onCreate }: { lessons: LessonView[]; selectedDate: string; timeZone: string; selectionMode: boolean; selectedIds: string[]; onToggleSelection: (lesson: LessonView) => void; onConfirm: (lesson: LessonView) => void; onEdit: (lesson: LessonView) => void; onCancel: (lesson: LessonView) => void; onEndRecurring: (lesson: LessonView) => void; onOpenDetails: (lesson: LessonView) => void; onCreate: () => void }) {
-  return <section className="calendar-day-section"><div className="calendar-section-heading"><div><span>当天安排</span><h2>{formatDateHeading(selectedDate)}</h2></div><b>{lessons.filter((lesson) => lesson.status !== 'CANCELLED').length} 节</b></div>{lessons.length === 0 ? <EmptyState title="这一天还没有排课" description="新增一节课，保存后会立即出现在日、周、月视图。" action={<button className="primary-button" type="button" onClick={onCreate}>新增单次课</button>} /> : <div className="calendar-lesson-list">{lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={timeZone} selectionMode={selectionMode} selected={selectedIds.includes(lesson.id)} onToggleSelection={onToggleSelection} onConfirm={onConfirm} onEdit={onEdit} onCancel={onCancel} onEndRecurring={onEndRecurring} onOpenDetails={onOpenDetails} key={lesson.id} />)}</div>}</section>
+  return <section className="calendar-day-section"><div className="calendar-section-heading"><div><span>当天安排</span><h2>{formatDateHeading(selectedDate)}</h2></div><b>{lessons.filter((lesson) => lesson.status !== 'CANCELLED').length} 节</b></div>{lessons.length === 0 ? <EmptyState title="这一天空着呢" description="没有排课的日子也挺好，想临时加课随时记一笔。" action={<button className="primary-button" type="button" onClick={onCreate}>排一节课</button>} /> : <div className="calendar-lesson-list">{lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={timeZone} selectionMode={selectionMode} selected={selectedIds.includes(lesson.id)} onToggleSelection={onToggleSelection} onConfirm={onConfirm} onEdit={onEdit} onCancel={onCancel} onEndRecurring={onEndRecurring} onOpenDetails={onOpenDetails} key={lesson.id} />)}</div>}</section>
 }
 
 function WeekView({ startDate, selectedDate, grouped, timeZone, selectionMode, selectedIds, onToggleSelection, onSelect, onConfirm, onEdit, onCancel, onEndRecurring, onOpenDetails }: { startDate: string; selectedDate: string; grouped: Map<string, LessonView[]>; timeZone: string; selectionMode: boolean; selectedIds: string[]; onToggleSelection: (lesson: LessonView) => void; onSelect: (date: string) => void; onConfirm: (lesson: LessonView) => void; onEdit: (lesson: LessonView) => void; onCancel: (lesson: LessonView) => void; onEndRecurring: (lesson: LessonView) => void; onOpenDetails: (lesson: LessonView) => void }) {
   const dates = Array.from({ length: 7 }, (_, index) => addDays(startDate, index))
-  return <section className="week-ledger"><div className="week-strip">{dates.map((date) => <button className={date === selectedDate ? 'active' : ''} type="button" key={date} onClick={() => onSelect(date)}><span>{weekdayShort(date)}</span><b>{dayNumber(date)}</b><i>{(grouped.get(date) ?? []).filter((lesson) => lesson.status !== 'CANCELLED').length || ''}</i></button>)}</div><div className="week-day-list">{dates.map((date) => { const lessons = grouped.get(date) ?? []; if (lessons.length === 0) return null; return <article className="week-day-group" key={date}><header><div><span>{weekdayShort(date)}</span><b>{date.slice(5).replace('-', '.')}</b></div><small>{lessons.length} 节</small></header><div className="calendar-lesson-list compact-list">{lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={timeZone} selectionMode={selectionMode} selected={selectedIds.includes(lesson.id)} onToggleSelection={onToggleSelection} onConfirm={onConfirm} onEdit={onEdit} onCancel={onCancel} onEndRecurring={onEndRecurring} onOpenDetails={onOpenDetails} key={lesson.id} />)}</div></article> })}{grouped.size === 0 && <EmptyState title="本周还没有课程" description="可以排一节单次课，或使用周期排课生成固定安排。" />}</div></section>
+  return <section className="week-ledger"><div className="week-strip">{dates.map((date) => <button className={date === selectedDate ? 'active' : ''} type="button" key={date} onClick={() => onSelect(date)}><span>{weekdayShort(date)}</span><b>{dayNumber(date)}</b><i>{(grouped.get(date) ?? []).filter((lesson) => lesson.status !== 'CANCELLED').length || ''}</i></button>)}</div><div className="week-day-list">{dates.map((date) => { const lessons = grouped.get(date) ?? []; if (lessons.length === 0) return null; return <article className="week-day-group" key={date}><header><div><span>{weekdayShort(date)}</span><b>{date.slice(5).replace('-', '.')}</b></div><small>{lessons.length} 节</small></header><div className="calendar-lesson-list compact-list">{lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={timeZone} selectionMode={selectionMode} selected={selectedIds.includes(lesson.id)} onToggleSelection={onToggleSelection} onConfirm={onConfirm} onEdit={onEdit} onCancel={onCancel} onEndRecurring={onEndRecurring} onOpenDetails={onOpenDetails} key={lesson.id} />)}</div></article> })}{grouped.size === 0 && <EmptyState title="这周课表还是空的" description="点上方排单次课，或者用周期排课把每周固定课一次排齐。" />}</div></section>
 }
 
 function MonthView({ selectedDate, grouped, timeZone, weekStartsOn, onSelect }: { selectedDate: string; grouped: Map<string, LessonView[]>; timeZone: string; weekStartsOn: number; onSelect: (date: string) => void }) {

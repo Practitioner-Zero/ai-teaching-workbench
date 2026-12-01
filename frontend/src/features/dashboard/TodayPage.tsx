@@ -61,7 +61,7 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
     const error = getRequestError(dashboardQuery.error)
     return <ErrorState message={error.message} traceId={error.traceId} onRetry={() => { bootstrapQuery.refetch(); dashboardQuery.refetch() }} />
   }
-  if (!dashboardQuery.data) return <ErrorState message="今日工作台返回了空数据。" />
+  if (!dashboardQuery.data) return <ErrorState message="今天的课表没拉下来，点一下重试看看。" />
 
   const dashboard = dashboardQuery.data
   const month = dashboard.monthSummary
@@ -103,8 +103,8 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
               <h1>今天的课</h1>
               <p className="today-caption">{formatDateHeading(date)}</p>
               <div className="today-hero-pills">
-                <span className="glass-pill-tag">{dashboard.todaySummary.plannedLessonCount} 节安排</span>
-                <span className="glass-pill-tag">{overdueLessons.length > 0 ? `${overdueLessons.length} 节待记` : '已同步'}</span>
+                <span className="glass-pill-tag">{dashboard.todaySummary.plannedLessonCount > 0 ? `今日 ${dashboard.todaySummary.plannedLessonCount} 节` : '今日无课'}</span>
+                <span className="glass-pill-tag">{overdueLessons.length > 0 ? `${overdueLessons.length} 节待记` : '课表清爽'}</span>
               </div>
             </div>
           </div>
@@ -123,46 +123,46 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
               <time dateTime={nextLesson.plannedStartAt}>{formatTime(nextLesson.plannedStartAt, dashboard.timezone)}</time>
             </div>
             <div className="today-next-foot">
-              <span>课前可核对时间与学生名单</span>
-              <button className="glass-inline-link" type="button" onClick={() => setDetailLesson(nextLesson)}>查看课程<ArrowUpRight size={14} aria-hidden="true" /></button>
+              <span>快上课了，瞄一眼时间和学生名单</span>
+              <button className="glass-inline-link" type="button" onClick={() => setDetailLesson(nextLesson)}>看详情<ArrowUpRight size={14} aria-hidden="true" /></button>
             </div>
           </section>
         )}
         <div className="today-hero-foot-bar" aria-label="视图速览">
-          <span className="today-foot-label">快捷视图</span>
+          <span className="today-foot-label">随手直达</span>
           <div className="today-foot-capsules">
             <Link className="hero-capsule-chip is-active" to="/calendar?view=day">日课表</Link>
-            <Link className="hero-capsule-chip" to="/statistics">月台账</Link>
-            <Link className="hero-capsule-chip" to="/agent">智助</Link>
+            <Link className="hero-capsule-chip" to="/statistics">月账单</Link>
+            <Link className="hero-capsule-chip" to="/agent">小助手</Link>
           </div>
         </div>
       </header>
 
       <section className="daily-actions-panel" aria-label="日常操作">
         <div className="daily-actions-head">
-          <span>快捷记录与排课</span>
+          <span>顺手记一笔</span>
           <Sparkles size={15} aria-hidden="true" />
         </div>
         <div className="daily-actions">
           <button className="primary-button" type="button" onClick={() => openCreateLesson(date)}><Plus size={18} strokeWidth={2.1} aria-hidden="true" />排一节课</button>
-          <button className="secondary-button" type="button" disabled={followUpQuery.isPending || followUpQuery.isError} onClick={() => { if (overdueLessons[0]) { setRecordHint(''); setConfirmingLesson(overdueLessons[0]) } else setRecordHint('近 7 天没有已结束、待记录的课程。更早的课程可以到日历查看。') }}>{followUpQuery.isPending ? '正在读取课程…' : <><Check size={18} strokeWidth={2.1} aria-hidden="true" />记录上课</>}</button>
+          <button className="secondary-button" type="button" disabled={followUpQuery.isPending || followUpQuery.isError} onClick={() => { if (overdueLessons[0]) { setRecordHint(''); setConfirmingLesson(overdueLessons[0]) } else setRecordHint('近 7 天的课都记齐啦，真利落！想补更早的课可以去日历翻翻。') }}>{followUpQuery.isPending ? '翻看课表中…' : <><Check size={18} strokeWidth={2.1} aria-hidden="true" />记一节上课</>}</button>
         </div>
       </section>
 
-      {recordHint && <p className="queue-note glass-inline-banner" role="status">{recordHint} <Link to="/calendar">查看日历</Link></p>}
+      {recordHint && <p className="queue-note glass-inline-banner" role="status">{recordHint} <Link to="/calendar">去日历翻翻</Link></p>}
       {createdLesson && createdLessonDate && (
         <section className="saved-lesson-notice" role="status">
           <div>
-            <b>排课已保存</b>
+            <b>新课已放进课表</b>
             <p>{formatDateHeading(createdLessonDate)} · {new Intl.DateTimeFormat('zh-CN', { timeZone: dashboard.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(createdLesson.plannedStartAt))} · {createdLesson.subject.name}</p>
           </div>
           <div className="saved-lesson-actions">
-            <button className="primary-button" type="button" onClick={() => openCreateLesson(createdLessonDate, createdLesson)}>继续排下一节</button>
-            <Link to={`/calendar?date=${createdLessonDate}&view=day`}>查看安排 →</Link>
+            <button className="primary-button" type="button" onClick={() => openCreateLesson(createdLessonDate, createdLesson)}>再排一节</button>
+            <Link to={`/calendar?date=${createdLessonDate}&view=day`}>去课表看看 →</Link>
           </div>
         </section>
       )}
-      {followUpQuery.isError && <p className="queue-note glass-inline-banner">待记录课程暂时无法读取，<button className="text-button" type="button" onClick={() => followUpQuery.refetch()}>重新读取</button>，或到日历查看。</p>}
+      {followUpQuery.isError && <p className="queue-note glass-inline-banner">待记录的课暂时没刷出来，<button className="text-button" type="button" onClick={() => followUpQuery.refetch()}>再试一次</button>，或去日历看看。</p>}
 
       {overdueLessons.length > 0 && (
         <section className="dashboard-queue overdue-queue">
@@ -230,7 +230,7 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
           <Link className="glass-inline-link" to="/calendar"><CalendarDays size={14} aria-hidden="true" />查看日历</Link>
         </div>
         {lessons.length === 0 ? (
-          <EmptyState title="今天还没有课程" description="在这里排一节课，也可以选择其他日期。" action={<button className="primary-button" type="button" onClick={() => openCreateLesson(date)}>排一节课</button>} />
+          <EmptyState title="今天没课，难得清闲" description="泡杯茶歇会儿吧，想加课随时点下面安排一节。" action={<button className="primary-button" type="button" onClick={() => openCreateLesson(date)}>排一节课</button>} />
         ) : (
           <div className="calendar-lesson-list compact-list">
             {lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={dashboard.timezone} onConfirm={setConfirmingLesson} onOpenDetails={setDetailLesson} key={lesson.id} />)}

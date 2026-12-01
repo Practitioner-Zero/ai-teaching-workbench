@@ -1,12 +1,14 @@
 import { useId, type ReactNode } from 'react'
 
 /**
- * 1:1 对标三张参照图的真实摄影镂空与扇形实景卡片组件集：
- * 1. PhotoKnockoutHero：参照图 1「NIK / ON」双排巨型粗黑体实景照片镂空嵌透（无外框、无描边、上下两排各嵌一张高清摄影）
- * 2. AuthShowcaseArt：登录/注册卡片内同款双排摄影镂空窗（EDU / 24H）与毛玻璃微胶囊
- * 3. AgentDeckArt：参照图 2「色彩」同款顶部圆形实景头像 + 巨幅白字半掩 + 四张白边真实风景照片扇形卡
- * 4. PromptThumbArt：参照图 2 预设列表内 46×46 白边实景摄影缩略图
- * 5. StatePrismArt：极简清冷光学线框状态图标
+ * 1:1 对标三张参照图的真实摄影镂空、镜面反射倒影与半透明背景插画组件集：
+ * 1. AmbientBackdrop：全局低透明度实景光影 + 精致建筑/星轨线稿背景插画层
+ * 2. PhotoKnockoutHero：参照图 1「NIK / ON」双排巨型粗黑体实景照片镂空 + 底部光学镜面倒影
+ * 3. MirrorPhotoShowcase：带真实向下镜像倒影（scaleY(-1) + 柔和渐变淡出）的实景画廊胶囊
+ * 4. AuthShowcaseArt：登录/注册卡片内双排摄影镂空窗（EDU / 24H）+ 倒影
+ * 5. AgentDeckArt：参照图 2「色彩」同款顶部实景头像 + 巨幅白字 + 四张白边实景扇形卡 + 镜面倒影
+ * 6. PromptThumbArt：参照图 2 预设列表内 46×46 白边实景摄影缩略图
+ * 7. StatePrismArt：极简清冷光学线框状态图标
  */
 
 export type PhotoAssetKey =
@@ -19,6 +21,59 @@ export type PhotoAssetKey =
   | 'white-studio'
   | 'misty-sky'
 
+const SECTION_BACKDROP_PAIR: Record<string, { primary: PhotoAssetKey; accent: PhotoAssetKey }> = {
+  entry: { primary: 'misty-sky', accent: 'alpine-lake' },
+  today: { primary: 'sky-trees', accent: 'campus-lawn' },
+  calendar: { primary: 'campus-lawn', accent: 'alpine-lake' },
+  statistics: { primary: 'glass-building', accent: 'mint-water' },
+  agent: { primary: 'alpine-lake', accent: 'cool-forest' },
+  settings: { primary: 'white-studio', accent: 'sky-trees' },
+}
+
+export function AmbientBackdrop({ section }: { section: string }) {
+  const pair = SECTION_BACKDROP_PAIR[section] ?? SECTION_BACKDROP_PAIR.entry
+  return (
+    <div className={`ambient-backdrop is-${section}`} aria-hidden="true">
+      {/* 主半透明实景摄影插画层：保留清晰可辨的自然云层、林冠、湖泊与建筑幕墙光影 */}
+      <img
+        className="ambient-photo-layer"
+        src={`/assets/photos/${pair.primary}.webp`}
+        alt=""
+        loading="eager"
+      />
+      {/* 下半屏副摄影光影层：长列表滚动时毛玻璃卡片依然透出丰富景深 */}
+      <img
+        className="ambient-photo-accent"
+        src={`/assets/photos/${pair.accent}.webp`}
+        alt=""
+        loading="lazy"
+      />
+      {/* 柔和雾面阅读平衡层 */}
+      <div className="ambient-scrim" />
+      {/* 半透明清冷光学建筑/星轨插画线稿层 */}
+      <svg className="ambient-line-art" viewBox="0 0 430 932" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <radialGradient id="ambientOrbitGlow" cx="76%" cy="22%" r="48%">
+            <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
+            <stop offset="60%" stopColor="rgba(168,216,255,0.08)" />
+            <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+          </radialGradient>
+        </defs>
+        <circle cx="330" cy="210" r="220" fill="url(#ambientOrbitGlow)" />
+        <circle cx="348" cy="186" r="146" fill="none" stroke="rgba(255,255,255,0.24)" strokeWidth="0.9" />
+        <circle cx="348" cy="186" r="196" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="0.8" strokeDasharray="3 7" />
+        <ellipse cx="90" cy="640" rx="180" ry="96" transform="rotate(-18 90 640)" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="0.85" />
+        <line x1="28" y1="142" x2="104" y2="142" stroke="rgba(255,255,255,0.22)" strokeWidth="0.8" />
+        <line x1="348" y1="22" x2="348" y2="54" stroke="rgba(255,255,255,0.26)" strokeWidth="0.8" />
+        <circle cx="242" cy="286" r="3" fill="rgba(255,255,255,0.48)" />
+        <circle cx="96" cy="548" r="2.2" fill="rgba(255,255,255,0.38)" />
+        <path d="M-20 820 Q120 710 245 770 T450 690" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+        <path d="M-20 848 Q138 746 260 798 T450 726" fill="none" stroke="rgba(255,255,255,0.11)" strokeWidth="0.8" />
+      </svg>
+    </div>
+  )
+}
+
 export function PhotoKnockoutHero({
   topText,
   bottomText,
@@ -26,6 +81,7 @@ export function PhotoKnockoutHero({
   bottomPhoto = 'campus-lawn',
   label,
   compact = false,
+  reflect = true,
 }: {
   topText: string
   bottomText: string
@@ -33,6 +89,7 @@ export function PhotoKnockoutHero({
   bottomPhoto?: PhotoAssetKey
   label?: string
   compact?: boolean
+  reflect?: boolean
 }) {
   const uid = useId().replace(/:/g, '')
   const topClip = `knockout-top-${uid}`
@@ -44,41 +101,41 @@ export function PhotoKnockoutHero({
   const topY = compact ? 70 : 94
   const bottomY = compact ? 148 : 196
 
-  return (
-    <div className={`photo-knockout-stage${compact ? ' is-compact' : ''}`} aria-label={label}>
-      <svg
-        className="photo-knockout-svg"
-        viewBox={`0 0 ${viewW} ${viewH}`}
-        role="img"
-        aria-hidden="true"
-      >
-        <defs>
-          <clipPath id={topClip}>
-            <text
-              x="0"
-              y={topY}
-              fontFamily="'Arial Black', 'Outfit', 'Inter', 'PingFang SC', system-ui, sans-serif"
-              fontSize={fontSize}
-              fontWeight="900"
-              letterSpacing="-4"
-            >
-              {topText}
-            </text>
-          </clipPath>
-          <clipPath id={bottomClip}>
-            <text
-              x="0"
-              y={bottomY}
-              fontFamily="'Arial Black', 'Outfit', 'Inter', 'PingFang SC', system-ui, sans-serif"
-              fontSize={fontSize}
-              fontWeight="900"
-              letterSpacing="-4"
-            >
-              {bottomText}
-            </text>
-          </clipPath>
-        </defs>
+  const renderSvg = (isReflection = false) => (
+    <svg
+      className={isReflection ? 'photo-knockout-svg is-reflection' : 'photo-knockout-svg'}
+      viewBox={`0 0 ${viewW} ${viewH}`}
+      role="img"
+      aria-hidden="true"
+    >
+      <defs>
+        <clipPath id={isReflection ? `${topClip}-r` : topClip}>
+          <text
+            x="0"
+            y={topY}
+            fontFamily="'Arial Black', 'Outfit', 'Inter', 'PingFang SC', system-ui, sans-serif"
+            fontSize={fontSize}
+            fontWeight="900"
+            letterSpacing="-4"
+          >
+            {topText}
+          </text>
+        </clipPath>
+        <clipPath id={isReflection ? `${bottomClip}-r` : bottomClip}>
+          <text
+            x="0"
+            y={bottomY}
+            fontFamily="'Arial Black', 'Outfit', 'Inter', 'PingFang SC', system-ui, sans-serif"
+            fontSize={fontSize}
+            fontWeight="900"
+            letterSpacing="-4"
+          >
+            {bottomText}
+          </text>
+        </clipPath>
+      </defs>
 
+      {!isReflection && (
         <g clipPath={`url(#${topClip})`}>
           <image
             href={`/assets/photos/${topPhoto}.webp`}
@@ -89,19 +146,64 @@ export function PhotoKnockoutHero({
             preserveAspectRatio="xMidYMid slice"
           />
         </g>
+      )}
 
-        <g clipPath={`url(#${bottomClip})`}>
-          <image
-            href={`/assets/photos/${bottomPhoto}.webp`}
-            x="0"
-            y={compact ? 72 : 96}
-            width={viewW}
-            height={compact ? 96 : 128}
-            preserveAspectRatio="xMidYMid slice"
-          />
-        </g>
-      </svg>
+      <g clipPath={`url(#${isReflection ? `${bottomClip}-r` : bottomClip})`}>
+        <image
+          href={`/assets/photos/${bottomPhoto}.webp`}
+          x="0"
+          y={compact ? 72 : 96}
+          width={viewW}
+          height={compact ? 96 : 128}
+          preserveAspectRatio="xMidYMid slice"
+        />
+      </g>
+    </svg>
+  )
+
+  return (
+    <div className={`photo-knockout-stage${compact ? ' is-compact' : ''}${reflect ? ' has-reflection' : ''}`} aria-label={label}>
+      {renderSvg(false)}
+      {reflect && (
+        <div className="photo-knockout-mirror" aria-hidden="true">
+          {renderSvg(true)}
+        </div>
+      )}
     </div>
+  )
+}
+
+/** 带真实向下摄像镜面反射倒影的实景卡片条（用于日历与统计页丰富画面元素） */
+export function MirrorPhotoShowcase({
+  photo,
+  kicker,
+  title,
+  meta,
+  trailing,
+}: {
+  photo: PhotoAssetKey
+  kicker: string
+  title: string
+  meta: string
+  trailing?: ReactNode
+}) {
+  return (
+    <section className="mirror-showcase-card" aria-label={title}>
+      <div className="mirror-showcase-thumb-wrap" aria-hidden="true">
+        <div className="mirror-photo-frame">
+          <img src={`/assets/photos/${photo}.webp`} alt="" loading="eager" />
+        </div>
+        <div className="mirror-photo-reflection">
+          <img src={`/assets/photos/${photo}.webp`} alt="" loading="lazy" />
+        </div>
+      </div>
+      <div className="mirror-showcase-copy">
+        <span>{kicker}</span>
+        <b>{title}</b>
+        <small>{meta}</small>
+      </div>
+      {trailing && <div className="mirror-showcase-trailing">{trailing}</div>}
+    </section>
   )
 }
 
@@ -118,6 +220,7 @@ export function AuthShowcaseArt() {
         topPhoto="sky-trees"
         bottomPhoto="campus-lawn"
         compact
+        reflect
       />
       <div className="glass-auth-showcase-foot">
         <span>教学工作台</span>
@@ -172,7 +275,6 @@ export function AgentDeckArt({
         <span>›</span>
       </div>
 
-      {/* 参照图 2「色彩」同款空间构图：巨幅纯白标题半藏在四张白边实景照片卡后方 */}
       <div className="agent-fan-backdrop-word" aria-hidden="true">
         智助
       </div>
@@ -199,6 +301,15 @@ export function AgentDeckArt({
             </button>
           )
         })}
+      </div>
+
+      {/* 参照玻璃镜面展台：四张照片卡投射到下方毛玻璃抽屉顶沿的实景倒影 */}
+      <div className="agent-fan-reflection" aria-hidden="true">
+        {DECK_CARDS.map((card, index) => (
+          <span key={card.id} className={`agent-fan-reflect-slice slice-${index + 1}`}>
+            <img src={`/assets/photos/${card.photo}.webp`} alt="" loading="lazy" />
+          </span>
+        ))}
       </div>
     </div>
   )

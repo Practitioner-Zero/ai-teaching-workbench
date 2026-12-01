@@ -45,35 +45,35 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
   return <div className="agent-workspace">
     <header className="agent-chat-header">
       <div className="agent-chat-title">
-        <h1>AI 助手</h1>
-        <p>排课、课时与课酬</p>
+        <h1>教学小助手</h1>
+        <p>动动嘴就能排课、记课、算课酬</p>
       </div>
       <nav className="agent-conversation-toolbar" aria-label="对话管理">
         <button type="button" className="agent-chat-action" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}><Plus size={16} aria-hidden="true" /><span>新对话</span></button>
         <Popover.Root open={showHistory} onOpenChange={(next) => { if (!locked) setShowHistory(next) }}>
           <Popover.Trigger asChild>
-            <button type="button" className="agent-chat-action" disabled={locked}><History size={16} aria-hidden="true" /><span>记录</span></button>
+            <button type="button" className="agent-chat-action" disabled={locked}><History size={16} aria-hidden="true" /><span>聊过</span></button>
           </Popover.Trigger>
           <Popover.Content className="agent-history-popover" align="end" sideOffset={8} collisionPadding={12} aria-label="历史对话">
             <header className="agent-history-popover-heading">
-              <div><span>历史</span><h2>接着上次聊</h2></div>
+              <div><span>历史</span><h2>翻翻上次聊到哪</h2></div>
               <Popover.Close className="agent-popover-close" aria-label="关闭历史对话"><X size={16} aria-hidden="true" /></Popover.Close>
             </header>
             <div id="agent-history-list" className="agent-history-list">
-              {list.isPending && <p role="status">正在找回之前的对话…</p>}
-              {list.isError && <p role="alert">暂时没能打开历史对话。<button className="text-button" onClick={() => void list.refetch()}>再试一次</button></p>}
-              {list.isSuccess && !list.data.pages[0].items.length && <p>还没有聊过的记录。发出第一条消息后，会留在这里。</p>}
+              {list.isPending && <p role="status">正在翻找之前的聊天…</p>}
+              {list.isError && <p role="alert">历史记录暂时没拉下来。<button className="text-button" onClick={() => void list.refetch()}>再试一次</button></p>}
+              {list.isSuccess && !list.data.pages[0].items.length && <p>还没聊过呢，发第一句话就会收进这里。</p>}
               {list.data?.pages.flatMap(page => page.items).map(item => <button type="button" key={item.conversationId} aria-current={item.conversationId === conversationId ? 'true' : undefined} onClick={() => select(item.conversationId)}>
                 <span>{item.title}</span><small>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</small>
               </button>)}
-              {list.hasNextPage && <button className="text-button" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>更早的对话</button>}
+              {list.hasNextPage && <button className="text-button" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>看看更早的</button>}
             </div>
           </Popover.Content>
         </Popover.Root>
       </nav>
     </header>
-    {locked && <p className="agent-history-note">这条需求还在处理，结束或停止后就能切换对话。</p>}
-    {!fresh && history.isPending ? <p role="status">正在打开对话…</p> : !fresh && history.isError && !history.data ? <div role="alert">暂时没能找回这段对话，已有记录没有被清除。<button className="text-button" onClick={() => void history.refetch()}>重新打开</button></div> :
+    {locked && <p className="agent-history-note">还在整理这条回复，等它说完就能切对话啦。</p>}
+    {!fresh && history.isPending ? <p role="status">正在打开上次的聊天…</p> : !fresh && history.isError && !history.data ? <div role="alert">这段聊天暂时没打开，记录都还在别担心。<button className="text-button" onClick={() => void history.refetch()}>再试一次</button></div> :
       <AgentConversation key={conversationId} workspaceId={workspaceId} conversationId={conversationId}
         history={turns}
         onLockedChange={setLocked}

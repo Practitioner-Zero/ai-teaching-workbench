@@ -67,6 +67,7 @@ const ruleRetriever = createRuleRetriever({
   semantic: retrievalConfig && embeddings ? {
     index: createMilvusRuleIndex(retrievalConfig, embeddings.model, embeddings.dimensions),
     embed: (texts, options) => embeddings.embed(texts, options),
+    embeddingModel: embeddings.model,
   } : undefined,
 });
 
@@ -74,6 +75,31 @@ const createTeachingQueryAgent = createTeachingAgentFactory({ ...data, backendRe
 const serviceOptions: AgentServiceOptions = {
   withRequestContext: (cookie, action) => backend.withCookie(cookie, action),
   authorizeWorkspace: async (workspaceId) => { await backendRequest(`/api/workspaces/${workspaceId}/bootstrap`); },
+  knowledgeStudio: {
+    inspect: (workspaceId, signal) => ruleRetriever.inspect(workspaceId, signal),
+    sync: (workspaceId, signal) => ruleRetriever.sync(workspaceId, signal),
+    searchTest: (workspaceId, query, signal) => ruleRetriever.searchTest(workspaceId, query, signal),
+    parseDocument: async (filename, contentBase64, visionMode, signal) => {
+      const parserBaseUrl = (env.DOC_PARSER_URL ?? 'http://127.0.0.1:18083').replace(/\/$/, '');
+      const res = await fetch(`${parserBaseUrl}/parse`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ filename, contentBase64, visionMode }),
+        signal,
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const detail = typeof (errBody as { detail?: unknown }).detail === 'string' ? (errBody as { detail: string }).detail : 'DOCUMENT_PARSE_FAILED';
+        throw Object.assign(new Error(detail), { status: res.status, code: detail });
+      }
+      return res.json() as Promise<{
+        filename: string;
+        format: string;
+        markdown: string;
+        stats: { pages: number; tables: number; ocrImages: number; chars: number; elapsedMs: number; visionEngine?: string };
+      }>;
+    },
+  },
   memoryStore: createAgentMemoryStore(backendRequest),
   runStore: createHttpRunStore(backendRequest, configuration.serviceToken),
   readCreatedStudent: async (workspaceId, candidateId) => {

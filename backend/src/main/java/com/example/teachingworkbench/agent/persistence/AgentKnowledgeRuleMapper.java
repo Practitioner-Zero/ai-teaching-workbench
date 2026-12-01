@@ -1,5 +1,6 @@
 package com.example.teachingworkbench.agent.persistence;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -39,6 +40,12 @@ public interface AgentKnowledgeRuleMapper {
             WHERE workspace_id = #{workspaceId} AND id = #{id}
             """)
     int update(KnowledgeRuleUpdate row);
+
+    @Delete("""
+            DELETE FROM agent_knowledge_rule
+            WHERE workspace_id = #{workspaceId} AND id = #{id}
+            """)
+    int delete(@Param("workspaceId") UUID workspaceId, @Param("id") UUID id);
 
     record KnowledgeRuleInsert(UUID id, UUID workspaceId, String title, String content, String source, String status) {
     }
