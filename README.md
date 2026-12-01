@@ -15,10 +15,10 @@
 - **日常排课**：学生、科目、常用班组、单次与周期排课、一对一与班课、冲突检查、改课与取消。
 - **授课记录**：确认实际授课时间、人数及异常情况，支持批量确认。
 - **课时与课酬**：按日、周、月查看记录；配置月度底薪、义务课时、一对一费率及班课人数档位，核对预计绩效课酬。
-- **AI 交互**：流式回复、新建与历史会话、缺失信息动态表单、操作候选确认与执行结果反馈。
-- **移动端界面**：三套可切换主题，提供排课日历、日期选择器和底部操作面板。
+- **AI 交互**：流式回复、新建与历史会话、原地改写重发与回退重算（同步截断历史记录与上下文记忆）、缺失信息动态表单、操作候选确认与执行结果反馈。
+- **移动端界面**：浅青雾面毛玻璃视觉体系（含半透明摄影氛围背景、3D 光学玻璃模型与三套可切换主题），提供排课日历、日期选择器和底部操作面板。
 - **Agent Harness**：领域路由、LangGraph 角色任务交接、工具调用、共享调用预算、取消、持久化检查点、记忆与上下文管理。
-- **规则检索**：保存教师口述并确认的规则；可配置 Ollama 向量化、Milvus、LlamaIndex BM25、RRF 融合与本地重排。
+- **教学知识库与多模态检索**：移动端「我的 → 教学知识库」统一管理口头约定与教务文档；支持 **PDF / Word / Excel / 图表截图** 直接上传与表格保表头智能切片，支持本地 **Qwen2.5-VL-3B 多模态读图 + RapidOCR** 双引擎解析、一键更新向量记忆与实时召回测试；可配置 Ollama 向量化、Milvus、LlamaIndex BM25、RRF 融合与本地重排。
 
 预计课酬用于个人核对，不等同于机构最终工资条。当前业务重点是教师个人工作台，尚非机构管理、家长端或通用文档知识库产品。
 
@@ -46,6 +46,7 @@ Spring Boot 管理登录、工作区权限、课程、课酬计算与确认执�
 | Agent Runtime | Node.js 20、NestJS 11、Fastify、LangGraph、LangChain |
 | 可选队列与追踪 | Redis、BullMQ、OpenTelemetry OTLP |
 | 可选检索组件 | Ollama、Milvus、LlamaIndex BM25、FastAPI、本地 reranker |
+| 本地文档与多模态解析 | FastAPI（`doc-parser/`）、PyMuPDF、python-docx、openpyxl、Ollama `qwen2.5vl:3b`、RapidOCR |
 
 ## 目录
 
@@ -61,6 +62,7 @@ agent-runtime/
   src/orchestration/      Agent 图、角色协调与工具
   src/retrieval/          规则检索、重排与评测
   scripts/llama_retrieval/ Python BM25 服务与测试
+doc-parser/               本地文档解析（PDF/Word/Excel）与 Qwen2.5-VL + RapidOCR 视觉服务
 reranker/                 本地重排服务
 shared/                   跨端契约
 design/                   可编辑设计稿与素材
@@ -152,6 +154,7 @@ pnpm --dir agent-runtime start:worker
 | 理解需求、生成回复与工具调用 | 远程 OpenAI-compatible API，示例为 DeepSeek | 模型提供商；本机配置 API 地址与密钥 |
 | 将教师规则和问题转成向量 | Ollama + BGE-M3，1024 维 | 本机 Ollama 服务 |
 | 对召回的规则重新排序 | BAAI/bge-reranker-v2-m3 | 本机 Python / FastAPI，当前为 CPU 推理 |
+| 图表、流程图、扫描件与截图理解 | Ollama `qwen2.5vl:3b`（多模态读图）+ RapidOCR（极速纯文字） | 本机 Ollama（`11434`）+ `doc-parser` FastAPI（`18083`） |
 
 Milvus 是向量数据库；LlamaIndex BM25 是词法检索组件，两者都不是需要下载权重的模型。BGE-M3 不能替代对话模型。
 
