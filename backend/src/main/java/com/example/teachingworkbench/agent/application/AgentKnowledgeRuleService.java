@@ -51,6 +51,34 @@ public class AgentKnowledgeRuleService {
         return require(workspaceId, ruleId);
     }
 
+    @Transactional
+    public List<KnowledgeRuleView> createBatch(UUID workspaceId, List<CreateKnowledgeRuleRequest> items) {
+        requireWorkspace(workspaceId);
+        if (items == null || items.isEmpty() || items.size() > 50) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "KNOWLEDGE_BATCH_INVALID", "单次批量导入需在 1 到 50 条切片之间", Map.of());
+        }
+        List<KnowledgeRuleView> created = new java.util.ArrayList<>(items.size());
+        for (CreateKnowledgeRuleRequest item : items) {
+            String title = normalize(item.title());
+            String content = normalize(item.content());
+            if (title.length() > 120) title = title.substring(0, 120);
+            if (content.length() > 2000) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "KNOWLEDGE_CHUNK_TOO_LONG", "单条切片内容不能超过 2000 字", Map.of());
+            }
+            UUID id = UUID.randomUUID();
+            mapper.insert(new AgentKnowledgeRuleMapper.KnowledgeRuleInsert(id, workspaceId, title, content, MANUAL, ACTIVE));
+            created.add(require(workspaceId, id));
+        }
+        return created;
+    }
+
+    @Transactional
+    public void delete(UUID workspaceId, UUID ruleId) {
+        requireWorkspace(workspaceId);
+        require(workspaceId, ruleId);
+        mapper.delete(workspaceId, ruleId);
+    }
+
     KnowledgeRuleView createFromAgent(UUID workspaceId, String title, String content) {
         UUID id = UUID.randomUUID();
         mapper.insert(new AgentKnowledgeRuleMapper.KnowledgeRuleInsert(id, workspaceId, normalize(title), normalize(content), "AGENT", ACTIVE));

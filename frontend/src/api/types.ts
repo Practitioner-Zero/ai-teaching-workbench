@@ -502,3 +502,62 @@ export interface AgentCandidateStatus {
   status: 'READY_FOR_CONFIRMATION' | 'EXECUTING' | 'EXECUTED' | 'EXPIRED'
   expiresAt: string | null
 }
+
+export interface KnowledgeIndexItemStatus {
+  ruleId: string
+  vectorId: string
+  indexStatus: 'INDEXED' | 'PENDING' | 'LEXICAL_ONLY' | 'INACTIVE' | 'UNAVAILABLE'
+}
+
+export interface KnowledgeIndexStatus {
+  mode: 'HYBRID' | 'LEXICAL_ONLY'
+  semanticEnabled: boolean
+  semanticHealthy: boolean
+  rerankEnabled: boolean
+  lexicalMode: 'llama' | 'builtin'
+  embeddingModel?: string
+  totalRules: number
+  activeRules: number
+  inactiveRules: number
+  indexedCount: number
+  pendingCount: number
+  items: KnowledgeIndexItemStatus[]
+}
+
+export interface KnowledgeSyncResult {
+  mode: 'HYBRID' | 'LEXICAL_ONLY'
+  syncedCount: number
+  alreadyIndexedCount: number
+  totalActiveCount: number
+}
+
+export interface KnowledgeSearchTestHit {
+  rank: number
+  ruleId: string
+  title: string
+  content: string
+  updatedAt: string
+  retrievedAt: string
+}
+
+export interface KnowledgeSearchTestResult {
+  query: string
+  mode: 'HYBRID' | 'LEXICAL_ONLY'
+  rerankEnabled: boolean
+  elapsedMs: number
+  hits: KnowledgeSearchTestHit[]
+}
+
+export interface KnowledgeDocumentParseResult {
+  filename: string
+  format: string
+  markdown: string
+  stats: {
+    pages: number
+    tables: number
+    ocrImages: number
+    chars: number
+    elapsedMs: number
+    visionEngine?: string
+  }
+}

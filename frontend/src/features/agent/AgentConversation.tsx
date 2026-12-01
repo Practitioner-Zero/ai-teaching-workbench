@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Check, Copy, PencilLine, RotateCcw, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Coins, Copy, PencilLine, Repeat, RotateCcw, Square, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi, ApiRequestError } from '../../api/client'
 import { getRequestError } from '../../api/errors'
@@ -80,13 +80,27 @@ const PRESET_PROMPTS: ReadonlyArray<{
   },
 ]
 
-const QUICK_INTENTS: ReadonlyArray<{ label: string; template: string }> = [
-  { label: '排单次课', template: '明天晚上 7 点给小明排一节 90 分钟高中数学一对一' },
-  { label: '周期排课', template: '从下周起每周六上午 10 点排一节 90 分钟数学课，连排 4 周' },
-  { label: '查待记录', template: '帮我查一下最近有哪些上完还没记录结果的课程' },
-  { label: '算本月课酬', template: '帮我核对本月的底薪状态、义务课时进度和超额绩效课酬' },
-  { label: '记口头约定', template: '请记住一条排课约定：周五晚上不排新课' },
+const QUICK_INTENTS: ReadonlyArray<{
+  label: string
+  template: string
+  icon: 'single' | 'recurring' | 'pending' | 'salary' | 'rule'
+}> = [
+  { label: '排单次课', template: '明天晚上 7 点给小明排一节 90 分钟高中数学一对一', icon: 'single' },
+  { label: '周期排课', template: '从下周起每周六上午 10 点排一节 90 分钟数学课，连排 4 周', icon: 'recurring' },
+  { label: '查待记录', template: '帮我查一下最近有哪些上完还没记录结果的课程', icon: 'pending' },
+  { label: '算本月课酬', template: '帮我核对本月的底薪状态、义务课时进度和超额绩效课酬', icon: 'salary' },
+  { label: '记口头约定', template: '请记住一条排课约定：周五晚上不排新课', icon: 'rule' },
 ]
+
+function QuickIntentIcon({ kind }: { kind: (typeof QUICK_INTENTS)[number]['icon'] }) {
+  switch (kind) {
+    case 'single': return <CalendarPlus size={12} strokeWidth={2} aria-hidden="true" />
+    case 'recurring': return <Repeat size={12} strokeWidth={2} aria-hidden="true" />
+    case 'pending': return <ClipboardCheck size={12} strokeWidth={2} aria-hidden="true" />
+    case 'salary': return <Coins size={12} strokeWidth={2} aria-hidden="true" />
+    case 'rule': return <BookmarkPlus size={12} strokeWidth={2} aria-hidden="true" />
+  }
+}
 
 function messageResult(message: ChatMessage) {
   return message.parts.find((part) => part.type === 'data-result')?.data
@@ -133,6 +147,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
 
   const [presetCategory, setPresetCategory] = useState<AgentDeckCategory>('all')
   const [copiedId, setCopiedId] = useState<string>()
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
+  const [editingDraft, setEditingDraft] = useState('')
+  const [rewinding, setRewinding] = useState(false)
+  const rewoundRequestIds = useRef<Set<string>>(new Set())
+  const editInputRef = useRef<HTMLTextAreaElement>(null)
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
   const [resumable, setResumable] = useState(false)
@@ -240,7 +259,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
 
   const busy = status === 'submitted' || status === 'streaming'
   const unresolved = runState === 'RUNNING' || runState === 'STOPPING' || runState === 'UNKNOWN'
-  const blocked = busy || checking || unresolved
+  const blocked = busy || checking || unresolved || rewinding
 
   function saveRetryTurn(next: SavedRetryTurn) {
     setRetryTurn(next)
@@ -264,7 +283,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   useEffect(() => {
     setMessages((current) => {
       const known = new Set(current.map((message) => message.id))
-      const missing = history.filter((turn) => !known.has('user:' + turn.requestId))
+      const missing = history.filter((turn) => !known.has('user:' + turn.requestId) && !rewoundRequestIds.current.has(turn.requestId))
       if (missing.length && transcript.current && !nearBottom.current) {
         prependPosition.current = { height: transcript.current.scrollHeight, top: transcript.current.scrollTop }
       }
@@ -291,18 +310,16 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   })
 
   const runStatusMessage = checking
-    ? '正在核对处理状态…'
+    ? '正在核对刚才的进度…'
     : runState === 'STOPPING'
-      ? '正在停止，请稍候确认结果…'
+      ? '这就停下来…'
       : status === 'submitted'
-        ? '正在理解你的需求…'
+        ? '收到，翻翻课表看看…'
         : runState === 'UNKNOWN'
-          ? '暂时无法确认是否结束。请先核对结果，避免重复安排。'
+          ? '刚才那条没确认是否完成，先核对一下，避免重复排课。'
           : runState === 'CANCELLED'
-            ? '本次回复已停止，已收到的内容已保留，待确认操作没有自动执行。'
-            : runState === 'COMPLETED' && messages.length > 0 && !busy
-              ? '回复已完成，请查看各项处理结果。'
-              : ''
+            ? '已停下，没动你的课表和账单。'
+            : ''
 
   function acceptClarification(questionId = request.current?.clarification?.questionId ?? answeredQuestionId()) {
     if (questionId) setAcceptedQuestions((current) => new Set([...current, questionId]))
@@ -441,7 +458,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
 
   async function ask(text: string, clarification?: AgentChatRequest['clarification'], keepDraft = false) {
     const value = text.trim()
-    if (!value || blocked || submitting.current || checkingRef.current) return
+    if (!value || busy || checking || unresolved || submitting.current || checkingRef.current) return
     submitting.current = true
     const nextRequestId = newIdempotencyKey()
     request.current = {
@@ -541,6 +558,69 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     })
   }
 
+  function startInlineEdit(entryId: string, originalText: string) {
+    if (blocked) return
+    setEditingMessageId(entryId)
+    setEditingDraft(originalText)
+    setError('')
+    requestAnimationFrame(() => {
+      const el = editInputRef.current
+      if (!el) return
+      el.focus()
+      el.style.height = 'auto'
+      el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+      el.setSelectionRange(originalText.length, originalText.length)
+    })
+  }
+
+  function cancelInlineEdit() {
+    setEditingMessageId(null)
+    setEditingDraft('')
+  }
+
+  async function rewindAndAsk(targetMessageId: string, nextText: string) {
+    const value = nextText.trim()
+    if (!value || blocked || submitting.current || checkingRef.current) return
+    const targetIndex = messages.findIndex((item) => item.id === targetMessageId)
+    if (targetIndex < 0) {
+      await ask(value, undefined, true)
+      return
+    }
+    const targetRequestId = targetMessageId.startsWith('user:') ? targetMessageId.slice(5) : undefined
+    const removedIds = messages
+      .slice(targetIndex)
+      .filter((item) => item.role === 'user' && item.id.startsWith('user:'))
+      .map((item) => item.id.slice(5))
+    setRewinding(true)
+    setError('')
+    try {
+      if (targetRequestId) {
+        await agentApi.rewind(workspaceId, conversationId, targetRequestId)
+      }
+      removedIds.forEach((id) => rewoundRequestIds.current.add(id))
+      queryClient.removeQueries({ queryKey: ['workspace', workspaceId, 'agent-history', conversationId], exact: true })
+      setMessages((current) => {
+        const idx = current.findIndex((item) => item.id === targetMessageId)
+        return idx >= 0 ? current.slice(0, idx) : current
+      })
+      setEditingMessageId(null)
+      setEditingDraft('')
+      identity.current = undefined
+      pendingQuestion.current = undefined
+      clearSavedRetry()
+      try {
+        sessionStorage.removeItem(storageKey)
+        sessionStorage.removeItem(questionStorageKey)
+      } catch { /* Ignore storage errors. */ }
+    } catch (cause) {
+      setError(getRequestError(cause).message)
+      return
+    } finally {
+      setRewinding(false)
+    }
+    await ask(value, undefined, true)
+  }
+
   async function retryLastTurn() {
     if (!retryTurn || blocked) return
     const canReuseClarification = retryTurn.clarification
@@ -581,12 +661,13 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const canDirectRetry = !blocked && Boolean(retryTurn?.message) && (runState === 'CANCELLED' || runState === 'FAILED' || runState === 'NOT_FOUND')
 
   const latestCompletedTurn = !blocked && lastMessage?.role === 'assistant' ? messageResult(lastMessage) : undefined
-  const latestUserText = useMemo(() => {
+  const latestUserEntry = useMemo(() => {
     for (let idx = messages.length - 1; idx >= 0; idx--) {
-      if (messages[idx].role === 'user') return messageText(messages[idx])
+      if (messages[idx].role === 'user') return messages[idx]
     }
-    return ''
+    return undefined
   }, [messages])
+  const latestUserText = latestUserEntry ? messageText(latestUserEntry) : ''
 
   return (
     <section className="agent-conversation" aria-label="教学助手对话">
@@ -614,9 +695,9 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
               </section>
               <section className="agent-suggestions agent-preset-sheet" aria-label="示例提问">
                 <div className="agent-preset-sheet-top">
-                  <span>{visiblePresets.length} 个常用指令</span>
+                  <span>试试这样问我</span>
                   <i className="glass-sheet-pill" aria-hidden="true" />
-                  <span>确认后生效</span>
+                  <span>改课前都会先让你确认</span>
                 </div>
                 <div className="agent-preset-tabs" role="tablist" aria-label="提问分类">
                   {([
@@ -686,50 +767,100 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                   {!!candidates.length && <span>· 待确认 {candidates.length} 项</span>}
                 </div>
 
-                <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
-                  {entry.parts.map((part, index) => (
-                    part.type === 'text' ? <TypewriterMarkdown key={index} text={part.text} animate={animateText} /> : null
-                  ))}
-                </div>
-
-                {plainText && (
-                  <div className={`agent-bubble-tools${entry.role === 'user' ? ' is-user' : ''}`}>
-                    {entry.role === 'user' ? (
-                      <button
-                        type="button"
-                        className="agent-tool-chip"
-                        disabled={blocked}
-                        onClick={() => fillComposerWithText(plainText)}
-                      >
-                        <PencilLine size={12} aria-hidden="true" />
-                        <span>改写重发</span>
-                      </button>
-                    ) : (
-                      <>
+                {entry.role === 'user' && editingMessageId === entry.id ? (
+                  <div className="agent-inline-editor">
+                    <textarea
+                      ref={editInputRef}
+                      className="agent-inline-editor-input"
+                      rows={2}
+                      value={editingDraft}
+                      disabled={rewinding}
+                      aria-label="改写原提问"
+                      onChange={(event) => {
+                        setEditingDraft(event.target.value)
+                        event.target.style.height = 'auto'
+                        event.target.style.height = Math.min(event.target.scrollHeight, 160) + 'px'
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          cancelInlineEdit()
+                        } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                          event.preventDefault()
+                          void rewindAndAsk(entry.id, editingDraft)
+                        }
+                      }}
+                    />
+                    <div className="agent-inline-editor-actions">
+                      <span className="agent-inline-editor-hint">重发后将替换此轮及后续回复</span>
+                      <div className="agent-inline-editor-btns">
                         <button
                           type="button"
                           className="agent-tool-chip"
-                          onClick={() => void copyMessage(entry.id, plainText)}
+                          disabled={rewinding}
+                          onClick={cancelInlineEdit}
                         >
-                          {copiedId === entry.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                          <span>{copiedId === entry.id ? '已复制' : '复制'}</span>
+                          取消
                         </button>
-                        {canRegenerateCompleted && (
+                        <button
+                          type="button"
+                          className="agent-inline-editor-submit"
+                          disabled={!editingDraft.trim() || rewinding}
+                          onClick={() => void rewindAndAsk(entry.id, editingDraft)}
+                        >
+                          {rewinding ? '处理中…' : '保存并重发'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
+                      {entry.parts.map((part, index) => (
+                        part.type === 'text' ? <TypewriterMarkdown key={index} text={part.text} animate={animateText} /> : null
+                      ))}
+                    </div>
+
+                    {plainText && (
+                      <div className={`agent-bubble-tools${entry.role === 'user' ? ' is-user' : ''}`}>
+                        {entry.role === 'user' ? (
                           <button
                             type="button"
                             className="agent-tool-chip"
-                            onClick={() => void ask(latestUserText)}
+                            disabled={blocked}
+                            onClick={() => startInlineEdit(entry.id, plainText)}
                           >
-                            <RotateCcw size={12} aria-hidden="true" />
-                            <span>重新回答</span>
+                            <PencilLine size={12} aria-hidden="true" />
+                            <span>改写重发</span>
                           </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="agent-tool-chip"
+                              onClick={() => void copyMessage(entry.id, plainText)}
+                            >
+                              {copiedId === entry.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                              <span>{copiedId === entry.id ? '已复制' : '复制'}</span>
+                            </button>
+                            {canRegenerateCompleted && latestUserEntry && (
+                              <button
+                                type="button"
+                                className="agent-tool-chip"
+                                onClick={() => void rewindAndAsk(latestUserEntry.id, latestUserText)}
+                              >
+                                <RotateCcw size={12} aria-hidden="true" />
+                                <span>重新回答</span>
+                              </button>
+                            )}
+                          </>
                         )}
-                      </>
+                      </div>
                     )}
-                  </div>
+                  </>
                 )}
 
-                {!!result?.steps?.length && (
+                {!!result?.steps?.length && (result.steps.length > 1 || result.steps.some((step) => step.candidateIds.length > 0 || step.status !== 'RESULT_RETURNED')) && (
                   <AgentStepsList steps={result.steps} candidates={candidates} workspaceId={workspaceId} />
                 )}
 
@@ -783,13 +914,13 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
           {showThinkingBubble && (
             <div className="agent-thinking-card" role="status">
               <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span>{runState === 'STOPPING' ? '正在安全停止回复…' : '正在理解需求并核对工作区安排…'}</span>
+              <span>{runState === 'STOPPING' ? '这就停下来…' : '翻翻课表和账本，马上回你…'}</span>
             </div>
           )}
 
           {showInterruptedNote && (
             <div className="agent-interrupted-note" role="status">
-              本次生成已中断，未自动执行任何排课或课酬修改。你可以直接重新生成，或放回输入框修改后再发。
+              刚刚停下来了，没有动你的课表和账单。点一下就能重新生成，或者改改再发。
             </div>
           )}
 
@@ -872,7 +1003,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                 className="agent-intent-pill"
                 onClick={() => fillComposerWithText(intent.template)}
               >
-                <Sparkles size={11} aria-hidden="true" />
+                <QuickIntentIcon kind={intent.icon} />
                 <span>{intent.label}</span>
               </button>
             ))}
@@ -887,7 +1018,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             maxLength={1000}
             rows={1}
             enterKeyHint="send"
-            placeholder="说说排课、记课或课酬需求…"
+            placeholder="像发微信一样说：明天 7 点给小明排数学…"
             onChange={(event) => {
               setDraft(event.target.value)
               event.currentTarget.style.height = 'auto'
@@ -980,7 +1111,7 @@ function AgentStepsList({
         return (
           <li className="agent-step" key={step.id}>
             <span className="agent-step-index" aria-hidden="true">{index + 1}</span>
-            <span>{step.label}</span>
+            <span className="agent-step-label">{step.label}</span>
             <span className={`agent-step-badge${tone}`}>{label}</span>
           </li>
         )

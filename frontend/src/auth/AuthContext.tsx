@@ -6,7 +6,7 @@ import { authApi, setUnauthorizedHandler } from '../api/client'
 import { ApiRequestError } from '../api/client'
 import { getRequestError } from '../api/errors'
 import type { AuthCredentials, AuthMe } from '../api/types'
-import { AuthShowcaseArt } from '../components/GlassArtwork'
+import { AmbientBackdrop, AuthShowcaseArt } from '../components/GlassArtwork'
 import { BrandMark, ThemePopoverButton } from '../components/Shell'
 import { useTheme } from '../theme'
 
@@ -75,6 +75,7 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
   const isLogin = mode === 'login'
   return (
     <main className={`auth-page theme-${theme}`}>
+      <AmbientBackdrop section="entry" />
       <div className="auth-top-bar">
         <ThemePopoverButton />
       </div>
@@ -85,8 +86,8 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
         </header>
         <AuthShowcaseArt />
         <div className="auth-intro">
-          <h1>{isLogin ? '登录工作台' : '创建账号'}</h1>
-          <p>{isLogin ? '排课、课时与每月课酬，集中在一个只属于你的工作台。' : '创建账号后，建立自己的课程、学生和课酬记录。'}</p>
+          <h1>{isLogin ? '欢迎回来' : '开启教时账本'}</h1>
+          <p>{isLogin ? '排课、记课时、算课酬，顺手装进一本小账本。' : '三步建好专属课表与课酬账本，课后不再手算。'}</p>
         </div>
         <form ref={form} onSubmit={submit} noValidate>
           <label className={fieldErrors.username ? 'auth-field has-error' : 'auth-field'}>
@@ -96,7 +97,7 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
               value={username}
               onChange={event => { setUsername(event.target.value); setFieldErrors(current => ({ ...current, username: undefined })) }}
               autoComplete="username"
-              placeholder="请输入账号名称"
+              placeholder="怎么称呼你，比如：林老师"
               minLength={3}
               maxLength={100}
               required
@@ -114,7 +115,7 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
                 value={password}
                 onChange={event => { setPassword(event.target.value); setFieldErrors(current => ({ ...current, password: undefined })) }}
                 autoComplete={isLogin ? 'current-password' : 'new-password'}
-                placeholder="请输入登录密码"
+                placeholder="输入登录密码"
                 minLength={8}
                 maxLength={100}
                 required
@@ -125,12 +126,12 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | '
             </span>
             {fieldErrors.password
               ? <small className="auth-field-error" id="auth-password-error" role="alert">{fieldErrors.password}</small>
-              : <small className="auth-field-hint">{isLogin ? '请输入至少 8 个字符' : '密码至少需要 8 个字符'}</small>}
+              : <small className="auth-field-hint">{isLogin ? '至少 8 位字符' : '设一个 8 位以上的顺手密码'}</small>}
           </label>
           {(message || error !== undefined) && <div className="inline-error" role="alert">{message || authErrorMessage(error)}</div>}
-          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在进入…' : isLogin ? '进入工作台' : '创建并进入工作台'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
+          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在翻开账本…' : isLogin ? '打开账本' : '建好账本，马上开始'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
         </form>
-        <p className="auth-privacy"><ShieldCheck size={14} aria-hidden="true" />课程与课酬记录只在你的工作区中可见</p>
+        <p className="auth-privacy"><ShieldCheck size={14} aria-hidden="true" />排课与收入明细仅自己可见，安心记录</p>
         <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setFieldErrors({}); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>
       </section>
     </main>

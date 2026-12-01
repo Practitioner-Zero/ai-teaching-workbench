@@ -27,6 +27,18 @@ public interface AgentRunMapper {
     @Select("SELECT * FROM agent_run WHERE workspace_id = #{workspaceId} AND conversation_id = #{conversationId} ORDER BY created_at, request_id LIMIT 1")
     Row first(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId);
 
+    @Select("SELECT * FROM agent_run WHERE workspace_id = #{workspaceId} AND conversation_id = #{conversationId} AND state = 'COMPLETED' ORDER BY created_at ASC, request_id ASC")
+    java.util.List<Row> completedChronological(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId);
+
+    @Delete("""
+            DELETE FROM agent_run
+            WHERE workspace_id = #{workspaceId}
+              AND conversation_id = #{conversationId}
+              AND (created_at > #{createdAt} OR (created_at = #{createdAt} AND request_id >= #{requestId}))
+            """)
+    int deleteFrom(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId,
+                   @Param("createdAt") OffsetDateTime createdAt, @Param("requestId") UUID requestId);
+
     record ConversationRow(UUID conversationId, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
 
     @Insert("INSERT INTO agent_run (workspace_id, request_id, conversation_id, fingerprint, input_json, owner_token, state, lease_until) VALUES (#{workspaceId}, #{requestId}, #{conversationId}, #{fingerprint}, #{inputJson}, #{ownerToken}, 'RUNNING', #{leaseUntil})")

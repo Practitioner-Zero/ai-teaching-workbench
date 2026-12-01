@@ -20,6 +20,7 @@ import './styles.css'
 import './styles-v2.css'
 import './styles-v3.css'
 import './styles-glass.css'
+import './styles-studio.css'
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

@@ -2,11 +2,12 @@ import { ValueSelect } from "./components/ThemedControls"
 import { useRef, useState } from 'react'
 import { ArrowUpRight, BookOpen, Layers3, Library, LogOut, ShieldCheck, UsersRound } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { workspaceApi } from './api/client'
 import { getRequestError } from './api/errors'
 import { queryKeys } from './api/queryKeys'
 import { ErrorState, LoadingState } from './components/AsyncStates'
+import { FolioStack3D } from './components/Glass3DModels'
 import { Header, Shell } from './components/Shell'
 import { CalendarPage } from './features/calendar/CalendarPage'
 import { CatalogPage } from './features/catalog/CatalogPage'
@@ -74,10 +75,13 @@ function SettingsContent() {
 
   return (
     <>
-      <Header title="我的工作区" subtitle={`规则 V${rule.versionNumber} · ${rule.effectiveFrom.slice(0, 7).replace('-', '.')} 起生效`} backTo="/" />
+      <Header title="我的账本" subtitle={`薪资规则 V${rule.versionNumber} · ${rule.effectiveFrom.slice(0, 7).replace('-', '.')} 起生效`} backTo="/" />
       <section className="settings-overview">
         <div className="settings-overview-heading"><span>COMPENSATION / BASELINE</span><i>V{rule.versionNumber}</i></div>
-        <div className="settings-base-pay"><strong>{formatCurrencyFen(rule.monthlyBaseSalaryFen)}</strong><span>月度底薪</span></div>
+        <div className="settings-overview-stage">
+          <div className="settings-base-pay"><strong>{formatCurrencyFen(rule.monthlyBaseSalaryFen)}</strong><span>月度底薪</span></div>
+          <FolioStack3D />
+        </div>
         <dl className="settings-overview-facts">
           <div><dt>义务课时</dt><dd>{formatMinutes(rule.monthlyObligationMinutes)}</dd></div>
           <div><dt>一对一</dt><dd>{formatCurrencyFen(rule.oneToOneHourlyRateFen)}<small>/时</small></dd></div>
@@ -87,8 +91,8 @@ function SettingsContent() {
 
       <section className="settings-group settings-rate-card">
         <div className="settings-group-heading">
-          <div><span>GROUP RATES</span><h2>计费规则</h2></div>
-          <Link className="glass-inline-link" to="/settings/compensation">调整规则<ArrowUpRight size={14} aria-hidden="true" /></Link>
+          <div><span>GROUP RATES</span><h2>课酬标准</h2></div>
+          <Link className="glass-inline-link" to="/settings/compensation">改标准<ArrowUpRight size={14} aria-hidden="true" /></Link>
         </div>
         <div className="settings-basis"><span>班课人数按</span><b>{headcountBasisLabel(rule.headcountBasis)}</b></div>
         <div className="settings-rate-strip" aria-label="班课费率">
@@ -100,7 +104,7 @@ function SettingsContent() {
 
       <section className="settings-group">
         <div className="settings-group-heading">
-          <div><span>DIRECTORY</span><h2>教学资料</h2></div>
+          <div><span>DIRECTORY</span><h2>我的教学资料</h2></div>
         </div>
         <div className="settings-bento-grid">
           <Link className="settings-bento-tile" to="/settings/students">
@@ -108,32 +112,32 @@ function SettingsContent() {
               <i><UsersRound size={18} aria-hidden="true" /></i>
               <strong>{String(activeStudentsCount).padStart(2, '0')}</strong>
             </div>
-            <span><b>学生管理</b><small>在教学生名单</small></span>
+            <span><b>学生名单</b><small>正在教的小伙伴</small></span>
           </Link>
           <Link className="settings-bento-tile" to="/settings/subjects">
             <div className="settings-bento-top">
               <i><BookOpen size={18} aria-hidden="true" /></i>
               <strong>{String(activeSubjectsCount).padStart(2, '0')}</strong>
             </div>
-            <span><b>科目管理</b><small>启用授课科目</small></span>
+            <span><b>教的科目</b><small>排课时直接点选</small></span>
           </Link>
           <Link className="settings-bento-tile is-compact" to="/settings/lesson-groups">
             <div className="settings-bento-top">
               <i><Layers3 size={18} aria-hidden="true" /></i>
               <ArrowUpRight size={16} aria-hidden="true" />
             </div>
-            <span><b>常用班组</b><small>固定组合一键带入</small></span>
+            <span><b>常用班组</b><small>熟班同学一键拉齐</small></span>
           </Link>
           <Link className="settings-bento-tile is-compact" to="/settings/knowledge-rules">
             <div className="settings-bento-top">
               <i><Library size={18} aria-hidden="true" /></i>
               <ArrowUpRight size={16} aria-hidden="true" />
             </div>
-            <span><b>规则库</b><small>口头约定供助手解释</small></span>
+            <span><b>教学知识库</b><small>备忘约定 · 文档导入 · 问问看</small></span>
           </Link>
         </div>
       </section>
-      <p className="settings-footnote"><ShieldCheck size={15} aria-hidden="true" />薪资规则按自然月生成版本；历史课时继续使用确认时对应的规则。</p>
+      <p className="settings-footnote"><ShieldCheck size={15} aria-hidden="true" />调薪只影响新月份，以前记好的课酬都会原样留着。</p>
     </>
   )
 }
@@ -158,6 +162,7 @@ export default function App() {
         <Route path="/settings/lesson-groups" element={<LessonGroupsPage />} />
         <Route path="/settings/compensation" element={<CompensationRulesPage />} />
         <Route path="/settings/knowledge-rules" element={<KnowledgeRulesPage />} />
+        <Route path="/studio" element={<Navigate to="/settings/knowledge-rules" replace />} />
       </Routes>
     </Shell>
   )

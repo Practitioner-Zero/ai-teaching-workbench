@@ -110,4 +110,32 @@ export class AgentController {
     const result = await this.agentService.handleRun(body, { requestedWith, cookie }, true);
     return response.code(result.status).send(result.body);
   }
+
+  @Post('api/agent/knowledge/status')
+  async knowledgeStatus(@Body() body: unknown, @Headers('x-requested-with') requestedWith: string | undefined,
+                        @Headers('cookie') cookie: string | undefined, @Res() response: any) {
+    const result = await this.agentService.handleKnowledgeStatus(body, { requestedWith, cookie });
+    return response.code(result.status).send(result.body);
+  }
+
+  @Post('api/agent/knowledge/sync')
+  async knowledgeSync(@Body() body: unknown, @Headers('x-requested-with') requestedWith: string | undefined,
+                      @Headers('cookie') cookie: string | undefined, @Res() response: any) {
+    const result = await this.agentService.handleKnowledgeSync(body, { requestedWith, cookie });
+    return response.code(result.status).send(result.body);
+  }
+
+  @Post('api/agent/knowledge/search')
+  async knowledgeSearch(@Body() body: unknown, @Headers('x-requested-with') requestedWith: string | undefined,
+                        @Headers('cookie') cookie: string | undefined, @Res() response: any) {
+    const result = await this.agentService.handleKnowledgeSearch(body, { requestedWith, cookie });
+    return response.code(result.status).send(result.body);
+  }
+
+  @Post('api/agent/knowledge/parse-file')
+  async knowledgeParseFile(@Body() body: unknown, @Headers('x-requested-with') requestedWith: string | undefined,
+                           @Headers('cookie') cookie: string | undefined, @Res() response: any) {
+    const result = await this.agentService.handleKnowledgeParseFile(body, { requestedWith, cookie });
+    return response.code(result.status).send(result.body);
+  }
 }

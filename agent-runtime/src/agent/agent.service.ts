@@ -411,6 +411,101 @@ export class AgentService implements OnModuleDestroy {
       this.activeConversations.delete(conversationKey);
     }
   }
+
+  async handleKnowledgeStatus(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    return this.handleKnowledgeAction(body, headers, false, async (workspaceId, signal) =>
+      this.options.knowledgeStudio!.inspect(workspaceId, signal));
+  }
+
+  async handleKnowledgeSync(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    return this.handleKnowledgeAction(body, headers, false, async (workspaceId, signal) =>
+      this.options.knowledgeStudio!.sync(workspaceId, signal));
+  }
+
+  async handleKnowledgeSearch(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    return this.handleKnowledgeAction(body, headers, true, async (workspaceId, signal, query) =>
+      this.options.knowledgeStudio!.searchTest(workspaceId, query!, signal));
+  }
+
+  async handleKnowledgeParseFile(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    const traceId = crypto.randomUUID();
+    if (headers.requestedWith !== 'XMLHttpRequest') {
+      return { status: 403, body: { code: 'CSRF_REJECTED', message: '请求来源校验失败。', traceId } };
+    }
+    const parsed = z.object({
+      workspaceId: z.string().uuid(),
+      filename: z.string().trim().min(1).max(255),
+      contentBase64: z.string().min(1).max(21 * 1024 * 1024),
+      visionMode: z.enum(['vlm', 'ocr']).optional().default('vlm'),
+    }).strict().safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { code: 'INVALID_DOCUMENT_UPLOAD', message: '文件格式或大小不合规（请控制在 15MB 以内）。', traceId } };
+    }
+    if (!this.options.knowledgeStudio?.parseDocument) {
+      return { status: 503, body: { code: 'DOC_PARSER_UNAVAILABLE', message: '本地文档解析与多模态识别服务暂未启动。', traceId } };
+    }
+    const signal = AbortSignal.timeout(180_000);
+    const inContext = this.options.withRequestContext ?? (async <R>(_cookie: string | undefined, fn: () => Promise<R>) => fn());
+    try {
+      const data = await inContext(headers.cookie, async () => {
+        await this.options.authorizeWorkspace?.(parsed.data.workspaceId);
+        return this.options.knowledgeStudio!.parseDocument!(parsed.data.filename, parsed.data.contentBase64, parsed.data.visionMode, signal);
+      });
+      return { status: 200, body: data };
+    } catch (error) {
+      const status = getHttpStatus(error);
+      return {
+        status: status === 401 || status === 403 || status === 400 || status === 413 ? status : 502,
+        body: {
+          code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'DOC_PARSE_FAILED',
+          message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : status === 413 ? '文件超过 15MB 限制，请压缩后再传。' : '文档解析或图片识别没成功，请检查文件是否损坏或加密。',
+          traceId,
+        },
+      };
+    }
+  }
+
+  private async handleKnowledgeAction<T>(
+    body: unknown,
+    headers: { requestedWith?: string; cookie?: string },
+    requireQuery: boolean,
+    action: (workspaceId: string, signal: AbortSignal, query?: string) => Promise<T>,
+  ): Promise<{ status: number; body: T | { code: string; message: string; traceId: string } }> {
+    const traceId = crypto.randomUUID();
+    if (headers.requestedWith !== 'XMLHttpRequest') {
+      return { status: 403, body: { code: 'CSRF_REJECTED', message: '请求来源校验失败。', traceId } };
+    }
+    const schema = requireQuery
+      ? z.object({ workspaceId: z.string().uuid(), query: z.string().trim().min(1).max(1000) }).strict()
+      : z.object({ workspaceId: z.string().uuid() }).strict();
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { code: 'INVALID_AGENT_REQUEST', message: requireQuery ? '请输入有效的检索测试问题。' : '工作区标识不合法。', traceId } };
+    }
+    if (!this.options.knowledgeStudio) {
+      return { status: 503, body: { code: 'KNOWLEDGE_STUDIO_UNAVAILABLE', message: '知识库检索服务暂不可用。', traceId } };
+    }
+    const signal = AbortSignal.timeout(30_000);
+    const inContext = this.options.withRequestContext ?? (async <R>(_cookie: string | undefined, fn: () => Promise<R>) => fn());
+    try {
+      const data = await inContext(headers.cookie, async () => {
+        await this.options.authorizeWorkspace?.(parsed.data.workspaceId);
+        const query = 'query' in parsed.data && typeof parsed.data.query === 'string' ? parsed.data.query : undefined;
+        return action(parsed.data.workspaceId, signal, query);
+      });
+      return { status: 200, body: data };
+    } catch (error) {
+      const status = getHttpStatus(error);
+      return {
+        status: status === 401 || status === 403 ? status : 502,
+        body: {
+          code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'KNOWLEDGE_STUDIO_FAILED',
+          message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : '知识库向量或检索服务暂时不可用，请稍后重试。',
+          traceId,
+        },
+      };
+    }
+  }
 }
 
 async function loadMemory(

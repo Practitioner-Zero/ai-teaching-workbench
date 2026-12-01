@@ -495,10 +495,34 @@ body {
   letter-spacing: -.01em;
 }
 
+/* 彻底消除 Android WebView / 移动端点击时的系统蓝框高亮与 Radix 默认蓝色聚焦环 */
+*,
+*::before,
+*::after {
+  -webkit-tap-highlight-color: transparent;
+}
+.radix-theme-root {
+  --focus-8: rgba(255, 255, 255, .58);
+  --accent-8: rgba(255, 255, 255, .52);
+}
+
+.app-shell :is(button, a, input, select, textarea, summary, [role='button'], [role='tab'], [role='radio']):focus:not(:focus-visible),
+.auth-page :is(button, a, input, [role='button']):focus:not(:focus-visible) {
+  outline: none !important;
+}
 .app-shell :is(button, a, input, select, textarea, summary):focus-visible,
 .auth-page :is(button, a):focus-visible {
-  outline: 2px solid var(--accent-soft);
+  outline: 1.5px solid rgba(255, 255, 255, .66);
   outline-offset: 2px;
+}
+@media (hover: none) and (pointer: coarse) {
+  .app-shell :is(button, a, summary, [role='button'], [role='tab'], [role='radio']):focus,
+  .app-shell :is(button, a, summary, [role='button'], [role='tab'], [role='radio']):focus-visible,
+  .auth-page :is(button, a, [role='button']):focus,
+  .auth-page :is(button, a, [role='button']):focus-visible {
+    outline: none !important;
+    -webkit-tap-highlight-color: transparent !important;
+  }
 }
 .app-shell :is(button, a),
 .auth-page :is(button, a) {
@@ -2213,8 +2237,9 @@ body {
 }
 .agent-preset-tabs {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   overflow-x: auto;
   padding-bottom: 2px;
   scrollbar-width: none;
@@ -2222,8 +2247,8 @@ body {
 .agent-preset-tabs::-webkit-scrollbar { display: none; }
 .app-shell .agent-preset-tab {
   flex: 0 0 auto;
-  min-height: 34px;
-  padding: 0 13px;
+  min-height: 32px;
+  padding: 0 11px;
   border-radius: 999px !important;
   border: 1px solid transparent !important;
   background: transparent !important;
@@ -2232,6 +2257,7 @@ body {
   color: var(--glass-muted) !important;
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .app-shell .agent-preset-tab.is-active {
   color: var(--accent-ink) !important;
@@ -2380,6 +2406,77 @@ body {
   border: 1px solid rgba(255, 255, 255, .20);
 }
 
+/* 原地改写重发编辑器（与 Codex / Antigravity 一致） */
+.app-shell .agent-inline-editor {
+  align-self: flex-end;
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, .18);
+  border: 1px solid rgba(255, 255, 255, .46);
+  box-shadow: 0 10px 26px rgba(10, 26, 36, .18), inset 0 1px 0 rgba(255, 255, 255, .36);
+  backdrop-filter: blur(18px) saturate(1.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+}
+.app-shell .agent-inline-editor-input {
+  width: 100%;
+  min-height: 44px;
+  max-height: 160px;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, .28);
+  border-radius: 12px;
+  background: rgba(15, 32, 42, .22);
+  color: #ffffff;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+}
+.app-shell .agent-inline-editor-input:focus {
+  border-color: rgba(255, 255, 255, .64);
+  background: rgba(15, 32, 42, .28);
+}
+.app-shell .agent-inline-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.app-shell .agent-inline-editor-hint {
+  font-size: 11px;
+  color: rgba(244, 249, 252, .76);
+}
+.app-shell .agent-inline-editor-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.app-shell .agent-inline-editor-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .96), rgba(235, 245, 248, .92));
+  color: #16242c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(10, 26, 36, .16);
+}
+.app-shell .agent-inline-editor-submit:disabled {
+  opacity: .52;
+  cursor: not-allowed;
+}
+
 /* 实时思考态脉冲毛玻璃气泡 */
 .agent-thinking-card {
   display: inline-flex;
@@ -2449,19 +2546,32 @@ body {
   border-radius: 15px;
   font-size: 13px;
 }
-.agent-step-index {
+.app-shell .agent-step > .agent-step-index {
   display: inline-grid;
   place-items: center;
   width: 22px;
   height: 22px;
+  padding: 0;
   border-radius: 50%;
   font-family: var(--glass-numbers);
   font-size: 11px;
   font-weight: 700;
   color: var(--text);
-  background: rgba(255, 255, 255, .16);
+  background: rgba(255, 255, 255, .18);
+  border: 1px solid rgba(255, 255, 255, .28);
 }
-.agent-step-badge {
+.app-shell .agent-step > .agent-step-label {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell .agent-step > .agent-step-badge {
   padding: 2px 9px;
   border-radius: 999px;
   font-size: 11px;
@@ -2470,12 +2580,12 @@ body {
   background: rgba(108, 184, 255, .24);
   border: 1px solid rgba(164, 218, 255, .48);
 }
-.agent-step-badge.is-done {
+.app-shell .agent-step > .agent-step-badge.is-done {
   color: var(--sage);
   background: rgba(126, 228, 204, .20);
   border-color: rgba(176, 248, 228, .48);
 }
-.agent-step-badge.is-muted {
+.app-shell .agent-step > .agent-step-badge.is-muted {
   color: var(--glass-muted);
   background: rgba(255, 255, 255, .10);
   border-color: rgba(255, 255, 255, .22);
@@ -2592,26 +2702,36 @@ body {
   backdrop-filter: blur(18px);
 }
 .app-shell .agent-input-bar {
+  display: flex !important;
+  align-items: flex-end;
+  gap: 6px;
   color: var(--text);
   background: var(--panel);
   border: 1px solid;
   border-color: var(--rim-lit) var(--rim-shade) var(--rim-shade) var(--rim-mid);
-  border-radius: 999px;
-  padding: 6px 6px 6px 16px;
+  border-radius: 26px;
+  padding: 6px 6px 6px 14px;
   backdrop-filter: var(--glass-frost);
   box-shadow: var(--shadow-1);
 }
 .app-shell .agent-input-bar:focus-within { border-color: #ffffff; }
 .app-shell .agent-input-bar textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 4px;
   color: var(--text);
+  line-height: 1.4;
   max-height: min(120px, 24dvh);
 }
 .agent-clear-draft {
+  flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
   width: 28px;
   height: 28px;
   min-height: 28px;
+  margin-bottom: 5px;
   padding: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, .24);
@@ -2619,8 +2739,12 @@ body {
   color: var(--glass-muted);
 }
 .app-shell .agent-input-bar :is(.primary-button, .secondary-button) {
+  flex: 0 0 auto;
+  width: auto !important;
+  min-height: 38px;
   border-radius: 999px;
-  padding-inline: 17px;
+  padding: 0 16px;
+  white-space: nowrap;
 }
 
 /* ==================== 7. 登录、注册、建台与空/加载微插画 ==================== */
@@ -3000,4 +3124,279 @@ body {
     animation-duration: .01ms !important;
     transition-duration: .01ms !important;
   }
+}
+
+
+/* ==================== 8. 半透明背景插画层、实景镜像倒影与 3D 光学玻璃模型 ==================== */
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ambient-photo-layer {
+  position: absolute;
+  inset: -4% -6%;
+  width: 112%;
+  height: 108%;
+  object-fit: cover;
+  object-position: center 22%;
+  opacity: .50;
+  filter: blur(2.2px) saturate(1.06) brightness(.92);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .94) 0%, rgba(0, 0, 0, .74) 56%, rgba(0, 0, 0, .38) 100%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .94) 0%, rgba(0, 0, 0, .74) 56%, rgba(0, 0, 0, .38) 100%);
+}
+.ambient-photo-accent {
+  position: absolute;
+  right: -12%;
+  bottom: -6%;
+  width: 84%;
+  height: 54%;
+  object-fit: cover;
+  opacity: .34;
+  filter: blur(3px) saturate(1.04) brightness(.94);
+  mask-image: radial-gradient(ellipse 84% 80% at 68% 68%, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .36) 58%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 80% at 68% 68%, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .36) 58%, rgba(0, 0, 0, 0) 100%);
+}
+.ambient-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(22, 34, 48, .16) 0%, rgba(22, 34, 48, .10) 48%, rgba(16, 26, 38, .30) 100%);
+}
+.ambient-line-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: .72;
+}
+.app-shell > .screen,
+.auth-page > .auth-card {
+  position: relative;
+  z-index: 2;
+}
+
+/* 参照图 1 双排实景字母下方镜面倒影 */
+.photo-knockout-stage.has-reflection {
+  position: relative;
+}
+.photo-knockout-mirror {
+  margin-top: -12px;
+  height: 36px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: .34;
+  filter: blur(1.1px);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .75) 0%, rgba(0, 0, 0, 0) 92%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .75) 0%, rgba(0, 0, 0, 0) 92%);
+}
+.photo-knockout-stage.is-compact .photo-knockout-mirror {
+  margin-top: -8px;
+  height: 26px;
+}
+.photo-knockout-svg.is-reflection {
+  transform: scaleY(-1) translateY(50%);
+  transform-origin: center top;
+}
+
+/* 参照图 2 扇形实景卡投射至下方玻璃抽屉顶沿的实景倒影 */
+.agent-fan-reflection {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  height: 38px;
+  margin-top: -16px;
+  margin-bottom: -10px;
+  pointer-events: none;
+  opacity: .36;
+  filter: blur(1.6px);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, 0) 94%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, 0) 94%);
+}
+.agent-fan-reflect-slice {
+  width: 92px;
+  height: 36px;
+  margin-inline: -13px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.agent-fan-reflect-slice img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  transform: scaleY(-1);
+}
+.agent-fan-reflect-slice.slice-1 { transform: rotate(9deg); }
+.agent-fan-reflect-slice.slice-2 { transform: rotate(3deg); }
+.agent-fan-reflect-slice.slice-3 { transform: rotate(-3deg); }
+.agent-fan-reflect-slice.slice-4 { transform: rotate(-9deg); }
+
+/* 日历/专题页实景镜像倒影画廊卡 */
+.mirror-showcase-card {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 14px 10px;
+  margin: 0 0 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid;
+  border-color: var(--rim-lit) var(--rim-shade) var(--rim-shade) var(--rim-mid);
+  border-radius: 26px;
+  box-shadow: var(--shadow-1);
+  backdrop-filter: var(--glass-frost);
+}
+.mirror-showcase-thumb-wrap {
+  display: grid;
+  gap: 2px;
+  width: 78px;
+}
+.mirror-photo-frame {
+  width: 78px;
+  height: 54px;
+  border-radius: 13px;
+  border: 1.4px solid rgba(255, 255, 255, .82);
+  overflow: hidden;
+  box-shadow: 0 8px 18px rgba(var(--glass-shadow-rgb), .24);
+}
+.mirror-photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mirror-photo-reflection {
+  width: 78px;
+  height: 18px;
+  border-radius: 8px;
+  overflow: hidden;
+  opacity: .42;
+  filter: blur(1.2px);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .85) 0%, rgba(0, 0, 0, 0) 96%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .85) 0%, rgba(0, 0, 0, 0) 96%);
+}
+.mirror-photo-reflection img {
+  display: block;
+  width: 100%;
+  height: 54px;
+  object-fit: cover;
+  transform: scaleY(-1) translateY(36px);
+}
+.mirror-showcase-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.mirror-showcase-copy span {
+  font-size: 10px;
+  font-weight: 560;
+  letter-spacing: .16em;
+  color: var(--glass-subtle);
+}
+.mirror-showcase-copy b {
+  font-size: 16px;
+  font-weight: 640;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mirror-showcase-copy small {
+  font-size: 11.5px;
+  color: var(--glass-muted);
+}
+.mirror-showcase-trailing {
+  display: grid;
+  place-items: center;
+}
+
+/* 3D 光学玻璃模型容器 */
+.glass-3d-canvas-wrap,
+.glass-3d-orbital {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.salary-confirm-inline {
+  margin-top: 8px;
+}
+
+/* 真 CSS 3D 悬浮玻璃账本叠层（我的工作区） */
+.settings-overview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.glass-3d-folio-stage {
+  position: relative;
+  width: 84px;
+  height: 76px;
+  perspective: 420px;
+  flex: 0 0 auto;
+}
+.glass-3d-folio-stack {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  margin: 4px auto 0;
+  transform-style: preserve-3d;
+  transform: rotateX(20deg) rotateY(-22deg) rotateZ(4deg);
+  transition: transform 320ms var(--glass-easing);
+}
+.glass-3d-folio-stage:hover .glass-3d-folio-stack {
+  transform: rotateX(12deg) rotateY(-8deg) rotateZ(0deg);
+}
+.folio-plate {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  border: 1.2px solid rgba(255, 255, 255, .52);
+  background: linear-gradient(145deg, rgba(255, 255, 255, .34), rgba(186, 214, 240, .12));
+  box-shadow: 0 10px 20px rgba(var(--glass-shadow-rgb), .22);
+}
+.folio-plate.plate-back {
+  transform: translateZ(-16px) translate(-6px, -4px);
+  opacity: .56;
+}
+.folio-plate.plate-mid {
+  transform: translateZ(-6px) translate(-2px, -1px);
+  opacity: .76;
+}
+.folio-plate.plate-front {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  padding: 12px;
+  transform: translateZ(6px);
+  border-color: rgba(255, 255, 255, .80);
+  background: linear-gradient(145deg, rgba(255, 255, 255, .44), rgba(148, 206, 248, .18));
+}
+.folio-plate.plate-front i {
+  display: block;
+  width: 72%;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .86);
+}
+.folio-plate.plate-front b {
+  display: block;
+  width: 48%;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .52);
+}
+.glass-3d-folio-reflection {
+  width: 56px;
+  height: 12px;
+  margin: 4px auto 0;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(226, 244, 255, .46) 0%, rgba(255, 255, 255, 0) 76%);
+  filter: blur(2px);
 }

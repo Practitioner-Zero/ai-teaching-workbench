@@ -159,6 +159,17 @@ export type AgentServiceOptions = {
   withRequestContext?: <T>(cookie: string | undefined, action: () => Promise<T>) => Promise<T>;
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
   readCreatedStudent?: (workspaceId: string, candidateId: string) => Promise<string | undefined>;
+  knowledgeStudio?: {
+    inspect: (workspaceId: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeIndexStatus>;
+    sync: (workspaceId: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeSyncResult>;
+    searchTest: (workspaceId: string, query: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeSearchTestResult>;
+    parseDocument?: (filename: string, contentBase64: string, visionMode: 'vlm' | 'ocr', signal?: AbortSignal) => Promise<{
+      filename: string;
+      format: string;
+      markdown: string;
+      stats: { pages: number; tables: number; ocrImages: number; chars: number; elapsedMs: number; visionEngine?: string };
+    }>;
+  };
 };
 export const AGENT_SERVICE_OPTIONS = Symbol("AGENT_SERVICE_OPTIONS");
 

@@ -191,3 +191,15 @@ test('unknown outcome of non-idempotent tool is never replayed by recovery', asy
   }), { code: 'AGENT_TOOL_OUTCOME_UNKNOWN' });
   assert.equal(resumed, 0);
 });
+
+test('single-task replies omit numbered task headings and strip echoed duplicate headings', async () => {
+  const result = await coordinateTeaching({
+    requests: ['问候'],
+    signal: signal(),
+    plan: async () => ({ assignments: [{ requestIndex: 0, role: 'help' }] }),
+    execute: async (_input, _role, persistence) =>
+      createTeachingGraph({ invoke: async () => new AIMessage('1. 问候\n\n你好！有什么需要我帮忙的吗？') }, [], '', persistence)
+        .invoke({ messages: [] }),
+  });
+  assert.equal(String(result.messages.at(-1)?.content), '你好！有什么需要我帮忙的吗？');
+});
