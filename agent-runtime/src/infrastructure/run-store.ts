@@ -1,13 +1,15 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import type { AgentChatRequest, AgentChatResponse, ClarificationAnswer } from '../agent/agent.contracts.js';
-import { clarificationSchema, clarificationReplySchema, validateClarificationReply } from '../agent/stream-contract.js';
+import { clarificationPreparationSchema, clarificationSchema, clarificationReplySchema, validateClarificationReply } from '../agent/stream-contract.js';
 import { agentCandidateSchema } from '../orchestration/tool-results.js';
 import { knowledgeSourceSchema } from '../retrieval/knowledge-retrieval.js';
 import { graphCheckpointSchema } from '../orchestration/teaching-graph.js';
 import { runtimeBudgetSchema } from '../models/model-runtime.js';
 import { coordinatorCheckpointSchema } from '../orchestration/teaching-coordinator.js';
 import { domainRouteSchema } from '../domain/domain-policy.js';
+import { continuationSchema } from '../orchestration/clarification-continuation.js';
+import { taskResultSchema } from '../orchestration/teaching-coordinator.js';
 
 const savedAnswerSchema = z.object({ question: clarificationSchema, values: z.record(z.string(), z.string().max(500)) }).superRefine((answer, context) => {
   if (!validateClarificationReply(answer.question, answer.values)) context.addIssue({ code: 'custom', message: 'Invalid saved answer' });
@@ -16,12 +18,14 @@ const executionInputSchema = z.object({
   workspaceId: z.string().uuid(), conversationId: z.string().uuid(), requestId: z.string().uuid(),
   message: z.string().min(1).max(1000), clarification: clarificationReplySchema.optional(),
   clarificationAnswers: z.array(savedAnswerSchema).max(8).optional(),
+  rootRequestId: z.string().uuid().optional(), answeredQuestionIds: z.array(z.string().uuid()).max(384).optional(),
 }).strict();
 
 const pendingSchema = z.object({
   question: clarificationSchema, originalMessage: z.string().max(1000),
   answers: z.array(savedAnswerSchema).max(8),
   expiresAt: z.number().int().positive(),
+  continuation: continuationSchema.optional(),
 });
 const durableSchema = z.object({
   version: z.literal(1),
@@ -29,6 +33,7 @@ const durableSchema = z.object({
     answer: z.string().max(32000), mode: z.literal('QUERY_OR_CANDIDATE'), traceId: z.string().uuid(),
     candidate: agentCandidateSchema.optional(), candidates: z.array(agentCandidateSchema).max(40).optional(),
     clarification: clarificationSchema.optional(),
+    steps: z.array(taskResultSchema).max(20).optional(),
     knowledgeSources: z.array(knowledgeSourceSchema).max(20).optional(),
     notices: z.array(z.enum(['MEMORY_READ_UNAVAILABLE', 'MEMORY_SAVE_UNAVAILABLE'])).max(2).optional(),
   }).strict(),
@@ -46,14 +51,14 @@ export const executionCheckpointSchema = z.object({ version: z.literal(1), input
   budget: runtimeBudgetSchema.optional(),
   coordinator: coordinatorCheckpointSchema.optional(),
   route: domainRouteSchema.optional(),
-  preparation: z.object({ clarification: clarificationSchema.optional() }).strict().optional(),
+  preparation: clarificationPreparationSchema.optional(),
   context: z.object({ memory: z.object({ summary: z.string(), recentTurns: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })),
     preferences: z.array(z.object({ key: z.string(), value: z.string() })) }), degraded: z.boolean() }).strict().optional(),
   memory: z.object({ summary: z.string(), recentTurns: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })),
     preferences: z.array(z.object({ key: z.string(), value: z.string() })) }).optional(),
 }).strict();
 export type ExecutionCheckpoint = z.infer<typeof executionCheckpointSchema>;
-export type PendingQuestion = { question: z.infer<typeof clarificationSchema>; originalMessage: string; answers: ClarificationAnswer[]; expiresAt: number };
+export type PendingQuestion = z.infer<typeof pendingSchema>;
 export type DurableResult = { version: 1; response: AgentChatResponse; pending?: PendingQuestion };
 export type RunClaim = { requestId: string; conversationId: string; ownerToken: string; state: 'RUNNING' | 'COMPLETED' | 'FAILED'; resultJson: string | null; claimed: boolean; leaseUntil: string; checkpointJson?: string | null; checkpointVersion?: number };
 const claimSchema = z.object({ requestId: z.string().uuid(), conversationId: z.string().uuid(), ownerToken: z.string().uuid(), state: z.enum(['RUNNING', 'COMPLETED', 'FAILED']), resultJson: z.string().nullable(), claimed: z.boolean(), leaseUntil: z.string().datetime({ offset: true }), checkpointJson: z.string().nullable().optional(), checkpointVersion: z.number().int().min(0).optional() });

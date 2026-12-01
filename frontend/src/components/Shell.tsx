@@ -1,20 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import * as Popover from '@radix-ui/react-popover'
+import { CalendarDays, Check, ChartNoAxesColumnIncreasing, ChevronLeft, Palette, Sparkles, Sun, UserRound } from 'lucide-react'
+import { useWorkspace } from '../workspace/WorkspaceContext'
+import { THEMES, useTheme, type Theme } from '../theme'
+import { AmbientBackdrop } from './GlassArtwork'
 
-export type Theme = 'a' | 'b' | 'c'
-
-const THEME_STORAGE_KEY = 'teacher-workbench.theme'
-
-function readTheme(): Theme {
-  const theme = window.localStorage.getItem(THEME_STORAGE_KEY)
-  return theme === 'b' || theme === 'c' ? theme : 'a'
-}
+export type { Theme }
 
 export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation()
+  const { workspaceId } = useWorkspace()
   const shell = useRef<HTMLDivElement>(null)
-  const isAgent = location.pathname === '/agent'
-  const [theme, setTheme] = useState<Theme>(readTheme)
+  const screen = useRef<HTMLElement>(null)
+  const isAgent = location.pathname === '/agent' && Boolean(workspaceId)
+  const section = workspaceId ? location.pathname.split('/')[1] || 'today' : 'entry'
+  const [theme] = useTheme()
+
+  useEffect(() => {
+    screen.current?.scrollTo({ top: 0, behavior: 'instant' })
+  }, [location.pathname])
 
   useEffect(() => {
     if (!isAgent) return
@@ -30,39 +35,82 @@ export function Shell({ children }: { children: ReactNode }) {
     }
   }, [isAgent])
 
-  useEffect(() => {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme)
-  }, [theme])
-
   return (
-    <div ref={shell} className={`app-shell theme-${theme}${isAgent ? ' app-shell-agent' : ''}`}>
-      <div className="theme-switcher" aria-label="颜色主题">
-        {(['a', 'b', 'c'] as Theme[]).map((item) => (
-          <button
-            className={theme === item ? 'theme-dot active' : 'theme-dot'}
-            type="button"
-            key={item}
-            onClick={() => setTheme(item)}
-            aria-label={`主题${item.toUpperCase()}`}
-            aria-pressed={theme === item}
-          >
-            {item.toUpperCase()}
-          </button>
-        ))}
-      </div>
-      <main className="screen">{children}</main>
-      <nav className="bottom-nav" aria-label="主导航">
-        <NavItem to="/" label="今日" icon="今" active={location.pathname === '/'} />
-        <NavItem to="/statistics" label="统计" icon="统" active={location.pathname === '/statistics'} />
-        <NavItem to="/calendar" label="日历" icon="排" active={location.pathname === '/calendar'} />
-        <NavItem to="/agent" label="助手" icon="AI" active={location.pathname === '/agent'} />
-        <NavItem to="/settings" label="我的" icon="我" active={location.pathname.startsWith('/settings')} />
-      </nav>
+    <div ref={shell} data-section={section} className={`app-shell theme-${theme}${isAgent ? ' app-shell-agent' : ''}`}>
+      <AmbientBackdrop section={section} />
+      <header className="shell-top">
+        <Link className="shell-wordmark" to="/">
+          <BrandMark />
+          <span className="shell-wordmark-copy">
+            <b>教时账本</b>
+            <small>WORKBENCH</small>
+          </span>
+        </Link>
+        <ThemePopoverButton />
+      </header>
+      <main ref={screen} className="screen">{children}</main>
+      {workspaceId && <nav className="bottom-nav" aria-label="主导航">
+        <NavItem to="/" label="今日" icon={<Sun size={20} strokeWidth={1.85} />} active={location.pathname === '/'} />
+        <NavItem to="/calendar" label="日历" icon={<CalendarDays size={20} strokeWidth={1.85} />} active={location.pathname === '/calendar'} />
+        <NavItem to="/statistics" label="统计" icon={<ChartNoAxesColumnIncreasing size={20} strokeWidth={1.85} />} active={location.pathname === '/statistics'} />
+        <NavItem to="/agent" label="助手" icon={<Sparkles size={20} strokeWidth={1.85} />} active={location.pathname === '/agent'} />
+        <NavItem to="/settings" label="我的" icon={<UserRound size={20} strokeWidth={1.85} />} active={location.pathname.startsWith('/settings')} />
+      </nav>}
     </div>
   )
 }
 
-function NavItem({ to, label, icon, active }: { to: string; label: string; icon: string; active: boolean }) {
+export function ThemePopoverButton() {
+  const [theme, setTheme] = useTheme()
+  const [themeOpen, setThemeOpen] = useState(false)
+
+  return (
+    <Popover.Root open={themeOpen} onOpenChange={setThemeOpen}>
+      <Popover.Trigger asChild>
+        <button className="theme-trigger" type="button" aria-label="选择界面主题">
+          <Palette size={17} strokeWidth={1.9} aria-hidden="true" />
+          <span>主题</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Content className="theme-popover" align="end" sideOffset={8} collisionPadding={12}>
+        <header>
+          <span>AMBIENCE</span>
+          <b>界面雾霭色调</b>
+        </header>
+        <div className="theme-options">
+          {THEMES.map((item) => (
+            <button
+              className={theme === item.value ? 'theme-option active' : 'theme-option'}
+              type="button"
+              key={item.value}
+              onClick={() => { setTheme(item.value); setThemeOpen(false) }}
+              aria-pressed={theme === item.value}
+            >
+              <i className={`theme-swatch theme-swatch-${item.value}`} aria-hidden="true" />
+              <span><b>{item.label}</b><small>{item.description}</small></span>
+              {theme === item.value && <Check size={16} strokeWidth={2.3} aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      </Popover.Content>
+    </Popover.Root>
+  )
+}
+
+export function BrandMark() {
+  return (
+    <span className="glass-brand-mark" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+        <rect x="4" y="4.5" width="12.5" height="15.5" rx="3.5" fill="currentColor" fillOpacity="0.26" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8.5 3.5H17.5C19.1569 3.5 20.5 4.84315 20.5 6.5V16.5C20.5 17.8807 19.3807 19 18 19H16.5" stroke="currentColor" strokeOpacity="0.72" strokeWidth="1.35" strokeLinecap="round" />
+        <path d="M7.5 9.5H13M7.5 13H11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="13.2" cy="15.8" r="1.4" fill="currentColor" />
+      </svg>
+    </span>
+  )
+}
+
+function NavItem({ to, label, icon, active }: { to: string; label: string; icon: ReactNode; active: boolean }) {
   return (
     <Link className={active ? 'nav-item active' : 'nav-item'} to={to} aria-current={active ? 'page' : undefined}>
       <span className="nav-icon" aria-hidden="true">{icon}</span>
@@ -74,7 +122,7 @@ function NavItem({ to, label, icon, active }: { to: string; label: string; icon:
 export function Header({ title, subtitle, backTo }: { title: string; subtitle?: string; backTo?: string }) {
   return (
     <header className="page-header">
-      {backTo && <Link className="back-button" to={backTo} aria-label="返回">←</Link>}
+      {backTo && <Link className="back-button" to={backTo} aria-label="返回"><ChevronLeft size={19} strokeWidth={2.1} /></Link>}
       <div className="page-heading">
         <h1>{title}</h1>
         {subtitle && <p>{subtitle}</p>}

@@ -20,7 +20,7 @@ test("Nest/Fastify HTTP 宿主：健康检查和请求错误契约", async () =>
     assert.deepEqual(JSON.parse(health.body), { status: "ok" });
     const ready = await fastify.inject({ method: 'GET', url: '/ready' });
     assert.equal(ready.statusCode, 200);
-    assert.deepEqual(JSON.parse(ready.body), { status: 'ready', dependencies: { redis: 'disabled' } });
+    assert.deepEqual(JSON.parse(ready.body), { status: 'ready', dependencies: { redis: 'disabled', queue: 'disabled' } });
 
     const csrf = await fastify.inject({ method: "POST", url: "/api/agent/chat", payload: {} });
     assert.equal(csrf.statusCode, 403);
@@ -63,7 +63,30 @@ test('Nest readiness reflects coordination availability and closes it on shutdow
       availability = status;
       const result = await fastify.inject({ method: 'GET', url: '/ready' });
       assert.equal(result.statusCode, status === 'up' ? 200 : 503);
-      assert.deepEqual(JSON.parse(result.body), { status: status === 'up' ? 'ready' : 'unavailable', dependencies: { redis: status } });
+      assert.deepEqual(JSON.parse(result.body), { status: status === 'up' ? 'ready' : 'unavailable', dependencies: { redis: status, queue: 'disabled' } });
+      assert.equal((await fastify.inject({ method: 'GET', url: '/health' })).statusCode, 200);
+    }
+  } finally { await app.close(); }
+  assert.equal(closed, 1);
+});
+
+test('Nest readiness reports queue availability and closes it on shutdown', async () => {
+  let availability: 'up' | 'down' = 'up';
+  let closed = 0;
+  const app = await bootstrapNestAgent({ port: 0, host: '127.0.0.1', serviceOptions: {
+    invokeAgent: async () => ({ answer: 'Unused' }), taskGateway: {
+      submit: async () => { throw new Error('Unexpected submit'); },
+      lookup: async () => { throw new Error('Unexpected lookup'); },
+      health: async () => availability, close: async () => { closed++; },
+    },
+  } });
+  try {
+    const fastify = app.getHttpAdapter().getInstance() as { inject: (options: Record<string, unknown>) => Promise<{ statusCode: number; body: string }> };
+    for (const status of ['up', 'down'] as const) {
+      availability = status;
+      const result = await fastify.inject({ method: 'GET', url: '/ready' });
+      assert.equal(result.statusCode, status === 'up' ? 200 : 503);
+      assert.deepEqual(JSON.parse(result.body), { status: status === 'up' ? 'ready' : 'unavailable', dependencies: { redis: 'disabled', queue: status } });
       assert.equal((await fastify.inject({ method: 'GET', url: '/health' })).statusCode, 200);
     }
   } finally { await app.close(); }

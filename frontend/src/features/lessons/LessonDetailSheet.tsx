@@ -1,4 +1,5 @@
 import type { LessonView } from '../../api/types'
+import { toast } from 'sonner'
 import { BottomSheet } from '../../components/BottomSheet'
 import { formatDateTimeInput } from '../../lib/format'
 import { getLessonStage, lessonStageLabel } from '../../lib/lessonPresentation'
@@ -15,7 +16,7 @@ export function LessonDetailSheet({ lesson, timeZone, onClose, onConfirm, onEdit
       {onConfirm && (stage === 'awaitingRecord' || stage === 'ongoing') && <button className="primary-button" type="button" onClick={() => { onClose(); onConfirm(lesson) }}>{stage === 'ongoing' ? '提前结束并记录' : '记录上课结果'}</button>}
       {onEdit && <button className="secondary-button" type="button" onClick={() => { onClose(); onEdit(lesson) }}>调整排课</button>}
       {onCancel && <button className="secondary-button danger-button" type="button" onClick={() => { onClose(); onCancel(lesson) }}>取消课程</button>}
-    </div>}{onCopy && <button className="secondary-button detail-copy-action" type="button" onClick={() => { onClose(); onCopy(lesson) }}>复制排课</button>}</> : undefined}>
+    </div>}{onCopy && <button className="secondary-button detail-copy-action" type="button" onClick={() => { onClose(); onCopy(lesson); toast.success('课程资料已带入，接着确认时间即可') }}>复制排课</button>}</> : undefined}>
       <section className="lesson-detail-sheet">
         <div className="detail-status-line"><span>当前状态</span><b className={`status status-${lesson.status.toLowerCase()}`}>{lessonStageLabel[stage]}</b></div>
         <dl>

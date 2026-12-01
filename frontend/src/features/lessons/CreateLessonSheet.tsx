@@ -226,7 +226,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
       onClose={mutation.isPending || quickCatalogMutation.isPending ? () => undefined : onClose}
       footer={<button className="primary-button" type="submit" form="create-lesson-form" disabled={mutation.isPending || quickCatalogMutation.isPending}>{mutation.isPending ? '正在保存…' : '保存排课'}</button>}
     >
-      <form className="form-grid" id="create-lesson-form" onSubmit={handleSubmit} noValidate>
+      <form className="form-grid create-lesson-form" id="create-lesson-form" onSubmit={handleSubmit} noValidate>
         {templateLesson && <p className="continued-lesson-notice" role="status">已带入课程资料，请确认日期并设置新的开始时间。</p>}
         {quickCatalogNotice && <p className="quick-catalog-notice" role="status">{quickCatalogNotice}</p>}
         <SegmentedControl
@@ -241,6 +241,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
             {availableGroups.map((group) => <option value={group.id} key={group.id}>{group.name} · {group.students.filter((student) => student.status === 'ACTIVE').length} 人</option>)}
           </ValueSelect>
         </Field>}
+        <div className="create-subject-row">
         <Field label="科目" error={errors.subjectId}>
           <ValueSelect value={form.subjectId} onValueChange={(next) => { setForm((current) => ({ ...current, subjectId: next })); setErrors((current) => ({ ...current, subjectId: '' })) }}>
             <option value="">请选择科目</option>
@@ -248,8 +249,9 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
             {activeSubjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}
           </ValueSelect>
         </Field>
-        {unavailableSubject && <p className="field-error" role="alert">原科目已停用或不可用，请重新选择。</p>}
         <button className="inline-create-trigger" type="button" onClick={() => openQuickCatalog('subject')}>新增科目</button>
+        </div>
+        {unavailableSubject && <p className="field-error" role="alert">原科目已停用或不可用，请重新选择。</p>}
         {quickCatalogKind === 'subject' && <QuickCatalogEditor
           kind="subject"
           name={quickCatalogName}
@@ -263,7 +265,10 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
         />}
         <fieldset className={errors.participants ? 'choice-field has-error' : 'choice-field'}>
           <legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生'}</legend>
-          <TextInput aria-label="搜索学生" placeholder="搜索学生姓名" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} />
+          <div className="create-student-row">
+            <TextInput aria-label="搜索学生" placeholder="搜索学生姓名" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} />
+            <button className="inline-create-trigger" type="button" onClick={() => openQuickCatalog('student')}>新增学生</button>
+          </div>
           <p className="selection-summary">{form.participantIds.length ? `已选 ${form.participantIds.length} 人：${form.participantIds.map((id) => activeStudents.find((student) => student.id === id)?.displayName ?? templateLesson?.participants.find((student) => student.id === id)?.displayName ?? '不可用学生').join('、')}` : '还没有选择学生'}</p>
           <div className="student-choice-list">
             {unavailableStudents.map((id) => <button className="student-choice selected" type="button" aria-label={`移除不可用学生${templateLesson?.participants.find((student) => student.id === id)?.displayName ?? ''}`} key={id} onClick={() => { setForm((current) => ({ ...current, participantIds: current.participantIds.filter((studentId) => studentId !== id) })); setErrors((current) => ({ ...current, participants: '' })) }}>
@@ -280,11 +285,10 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
               )
             })}
           </div>
-          {activeStudents.length === 0 && <p className="queue-note">还没有可用学生，点击下方“新增学生”即可添加。</p>}
+          {activeStudents.length === 0 && <p className="queue-note">还没有可用学生，点击“新增学生”即可添加。</p>}
           {activeStudents.length > 0 && !activeStudents.some((student) => student.displayName.includes(studentSearch.trim())) && <p className="queue-note">没有匹配的学生，试试其他姓名。</p>}
           {errors.participants && <span className="field-error" role="alert">{errors.participants}</span>}
         </fieldset>
-        <button className="inline-create-trigger" type="button" onClick={() => openQuickCatalog('student')}>新增学生</button>
         {quickCatalogKind === 'student' && <QuickCatalogEditor
           kind="student"
           name={quickCatalogName}

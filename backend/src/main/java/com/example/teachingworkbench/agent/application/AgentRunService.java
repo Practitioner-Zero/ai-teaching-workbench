@@ -53,7 +53,8 @@ public class AgentRunService {
             if (existing.state().equals(request.state()) && request.resultJson().equals(existing.resultJson())) return view(existing, false);
             throw conflict("AGENT_RUN_CHANGED", "这次处理的状态已变化，请刷新后查看。");
         }
-        mapper.finish(workspaceId, requestId, request.ownerToken(), request.state(), request.resultJson());
+        if (mapper.finish(workspaceId, requestId, request.ownerToken(), request.state(), request.resultJson()) != 1)
+            throw conflict("AGENT_RUN_CHANGED", "这次处理的状态已变化，请刷新后查看。");
         return view(mapper.find(workspaceId, requestId), false);
     }
 

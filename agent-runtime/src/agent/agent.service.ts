@@ -1,11 +1,17 @@
 import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { ControlUnavailable, type Admission } from '../infrastructure/redis-control.js';
+import { traceOperation } from '../infrastructure/telemetry.js';
 import { z } from "zod";
 import { ConversationSessionStore, type ConversationTurn } from "../context/session-store.js";
+import { compactConversationMemory } from '../context/memory-compaction.js';
 import type { InvocationControl } from './stream-contract.js';
 import { clarificationErrors } from '../../../shared/clarification.js';
 import { canResumeGraph } from '../orchestration/teaching-graph.js';
 import { canResumeCoordinator } from '../orchestration/teaching-coordinator.js';
+import { continueClarification } from '../orchestration/clarification-continuation.js';
+import { graphMessages } from '../orchestration/teaching-coordinator.js';
+import { extractToolResults } from '../orchestration/tool-results.js';
+import { chooseCancel, chooseCreate } from '../orchestration/schedule-student.js';
 import { parseDurableResult, executionCheckpointSchema, type ExecutionCheckpoint, type PendingQuestion, type RunClaim } from '../infrastructure/run-store.js';
 
 import { agentRequestSchema, AGENT_SERVICE_OPTIONS, type AgentServiceOptions, type AgentServiceResult, type AgentChatResponse, type AgentMemoryContext, type AgentMemoryStore, type AgentEventLogger, type AgentRunSnapshot, type AgentChatRequest, type AgentInvocationRequest } from './agent.contracts.js';
@@ -30,11 +36,13 @@ export class AgentService implements OnModuleDestroy {
 
   async readiness() {
     const redis = this.options.redisControl ? await this.options.redisControl.health() : 'disabled';
-    return { status: redis === 'down' ? 'unavailable' : 'ready', dependencies: { redis } };
+    const queue = this.options.taskGateway ? await this.options.taskGateway.health() : 'disabled';
+    return { status: redis === 'down' || queue === 'down' ? 'unavailable' : 'ready', dependencies: { redis, queue } };
   }
 
   async onModuleDestroy() {
-    await this.options.redisControl?.close();
+    try { await this.options.taskGateway?.close(); }
+    finally { await this.options.redisControl?.close(); }
   }
 
   async handleChat(body: unknown, headers: { requestedWith?: string; cookie?: string }, control: InvocationControl & { onStart?: () => void } = {}, resume = false): Promise<AgentServiceResult> {
@@ -58,6 +66,8 @@ export class AgentService implements OnModuleDestroy {
       } };
     }
 
+    if (this.options.taskGateway) return traceOperation('agent.gateway', { 'request.id': parsed.data.requestId, 'workspace.id': parsed.data.workspaceId },
+      () => this.options.taskGateway!.submit(parsed.data, headers.cookie, control, resume), result => result.status === 200);
     const key = `${parsed.data.workspaceId}:${parsed.data.requestId}`;
     if (this.activeRequests.has(key)) return { status: 409, body: { code: 'AGENT_CONVERSATION_BUSY', message: '上一条请求仍在处理，请稍后查看结果。', traceId } };
     const controller = new AbortController();
@@ -67,7 +77,8 @@ export class AgentService implements OnModuleDestroy {
       admission = await this.options.redisControl?.acquire(parsed.data, controller);
       if (admission && !admission.allowed) return { status: 429, body: { code: admission.code,
         message: admission.code === 'AGENT_RATE_LIMITED' ? '刚才问得有点密，稍等一会儿再试吧。' : '助手正在处理其他安排，请稍等片刻再试。', traceId } };
-      return await this.executeChat(parsed.data, headers, { ...control, signal: control.signal ? AbortSignal.any([control.signal, controller.signal]) : controller.signal }, traceId, resume);
+      return await traceOperation('agent.request', { 'request.id': parsed.data.requestId, 'workspace.id': parsed.data.workspaceId },
+        () => this.executeChat(parsed.data, headers, { ...control, signal: control.signal ? AbortSignal.any([control.signal, controller.signal]) : controller.signal }, traceId, resume), result => result.status === 200);
     } catch (error) {
       if (!(error instanceof ControlUnavailable)) throw error;
       return { status: 503, body: { code: 'AGENT_CONTROL_UNAVAILABLE', message: '助手暂时无法接着处理，请稍后再试。', traceId } };
@@ -117,10 +128,13 @@ export class AgentService implements OnModuleDestroy {
       const active = this.activeRequests.get(`${workspaceId}:${requestId}`);
       const local = active?.conversationId === conversationId ? active : undefined;
       const snapshot: AgentRunSnapshot = { requestId, conversationId, state: 'NOT_FOUND' };
+      const dispatch = await this.options.taskGateway?.lookup(parsed.data, headers.cookie, cancel);
       if (run?.state === 'COMPLETED') {
         if (!run.resultJson) throw new Error('Missing durable result');
         snapshot.response = parseDurableResult(run.resultJson).response;
         snapshot.state = 'COMPLETED';
+      } else if (dispatch?.status === 'CANCELLED') {
+        snapshot.state = 'CANCELLED';
       } else if (local) {
         if (cancel) local.controller.abort();
         snapshot.state = local.controller.signal.aborted ? 'STOPPING' : 'RUNNING';
@@ -134,6 +148,9 @@ export class AgentService implements OnModuleDestroy {
           : Date.parse(run.leaseUntil) > Date.now() ? 'RUNNING' : 'UNKNOWN';
         const saved = run.checkpointJson ? executionCheckpointSchema.parse(JSON.parse(run.checkpointJson)) : undefined;
         snapshot.resumable = !cancel && Date.parse(run.leaseUntil) <= Date.now() && !!saved && (!saved.graph || canResumeGraph(saved.graph)) && (!saved.coordinator || canResumeCoordinator(saved.coordinator));
+      } else if (dispatch) {
+        snapshot.state = dispatch.status === 'QUEUED' || dispatch.status === 'RUNNING' ? 'RUNNING' : 'UNKNOWN';
+        if (cancel && dispatch.status === 'RUNNING') snapshot.state = this.options.redisControl && await this.options.redisControl.cancel(parsed.data) ? 'STOPPING' : 'UNKNOWN';
       }
       return { status: 200, body: snapshot };
     } catch (error) {
@@ -205,7 +222,19 @@ export class AgentService implements OnModuleDestroy {
       return { status: 503, body: { code: 'AGENT_RECOVERY_UNAVAILABLE', message: '暂时无法找回上次补充的信息，请稍后再试。', traceId } };
     }
     if (pending && pending.expiresAt <= Date.now()) pending = undefined;
-    const reply = parsed.data.clarification;
+    let reply = parsed.data.clarification;
+    if (!restored && !reply && pending?.question.fields.some(field => field.studentResolution)) {
+      const [field] = pending.question.fields;
+      const resolution = field.studentResolution;
+      const message = input.message.replace(/[。！!\s]+$/u, '');
+      if (pending.question.fields.length === 1 && resolution?.type === 'CHOOSE_STUDENT' &&
+          ['新增该学生', '新增这个学生', '帮我新增该学生', `新增${resolution.name}`, `帮我新增${resolution.name}这个学生`].includes(message)) {
+        reply = { questionId: pending.question.questionId, values: { [field.id]: chooseCreate } };
+      } else {
+        if (claim?.claimed) await inContext(() => this.options.runStore!.fail(input, claim!.ownerToken)).catch(() => undefined);
+        return { status: 422, body: { code: 'AGENT_STUDENT_ACTION_REQUIRED', message: '请先用上面的卡片确认学生，原排课信息已保留。', traceId } };
+      }
+    }
     if (!restored && reply && (!pending || pending.question.questionId !== reply.questionId)) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       return { status: 409, body: { code: 'AGENT_CLARIFICATION_EXPIRED', message: '这个补充问题已过期，请重新发起需求。', traceId } };
@@ -219,7 +248,38 @@ export class AgentService implements OnModuleDestroy {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       return { status: 409, body: { code: 'AGENT_CLARIFICATION_LIMIT', message: '这项需求已补充多次，请拆成较小的安排后重新发送。', traceId } };
     }
-    const invocationInput: AgentInvocationRequest = restored ? restored.input : reply && pending ? { ...parsed.data, message: pending.originalMessage, clarificationAnswers: [...pending.answers, { question: pending.question, values: reply.values }] } : parsed.data;
+    const createdStudents = new Map<string, string>();
+    if (!restored && reply && pending) {
+      try {
+        for (const field of pending.question.fields) {
+          const action = field.studentResolution;
+          if (action?.type !== 'WAIT_FOR_STUDENT' || reply.values[field.id] === chooseCancel || createdStudents.has(action.candidateId)) continue;
+          const studentId = await inContext(async () => this.options.readCreatedStudent?.(input.workspaceId, action.candidateId));
+          if (!studentId) {
+            if (claim?.claimed) await inContext(() => this.options.runStore!.fail(input, claim!.ownerToken)).catch(() => undefined);
+            return { status: 409, body: { code: 'AGENT_STUDENT_APPROVAL_REQUIRED', message: '请先确认上面的新增学生操作。学生可用后，就能继续原排课。', traceId } };
+          }
+          createdStudents.set(action.candidateId, studentId);
+        }
+      } catch (error) {
+        if (claim?.claimed) await inContext(() => this.options.runStore!.fail(input, claim!.ownerToken)).catch(() => undefined);
+        const status = getHttpStatus(error);
+        return { status: status === 401 || status === 403 ? status : 503, body: { code: status === 401 ? 'UNAUTHENTICATED'
+          : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'AGENT_STUDENT_RECEIPT_UNAVAILABLE', message: '暂时无法核对学生新增结果，请稍后继续排课。', traceId } };
+      }
+    }
+    let continuation: ReturnType<typeof continueClarification> | undefined;
+    try {
+      continuation = !restored && reply && pending?.continuation ? continueClarification(pending.continuation, reply.values, createdStudents) : undefined;
+    } catch (error) {
+      if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
+      const code = getErrorCode(error) === 'AGENT_CLARIFICATION_INVALID' ? 'AGENT_CLARIFICATION_INVALID' : 'AGENT_CHECKPOINT_UNAVAILABLE';
+      return { status: 409, body: { code, message: code === 'AGENT_CLARIFICATION_INVALID'
+        ? '补充的信息和原安排对不上，请重新填写后提交。' : '这次补充无法安全接回原任务，请先核对已有安排。', traceId } };
+    }
+    const invocationInput: AgentInvocationRequest = restored ? restored.input : reply && pending ? { ...parsed.data, message: pending.originalMessage, clarificationAnswers: [...pending.answers, { question: pending.question, values: reply.values }],
+      ...(continuation ? { rootRequestId: continuation.rootRequestId, answeredQuestionIds: continuation.answeredQuestionIds } : {}),
+    } : parsed.data;
     if (this.activeConversations.has(conversationKey)) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       return { status: 409, body: { code: 'AGENT_CONVERSATION_BUSY', message: '上一条请求仍在处理，请稍后再试。', traceId } };
@@ -229,11 +289,15 @@ export class AgentService implements OnModuleDestroy {
     let checkpointVersion = claim?.checkpointVersion ?? 0;
     let checkpointFailed = false;
     let finalizing = false;
-    let snapshot: ExecutionCheckpoint = restored ?? { version: 1, input: invocationInput };
+    let snapshot: ExecutionCheckpoint = restored ?? { version: 1, input: invocationInput,
+      ...(continuation ? { graph: continuation.graph, coordinator: continuation.coordinator, route: continuation.route, budget: continuation.budget } : {}),
+    };
     const saveCheckpoint = async (checkpoint: ExecutionCheckpoint) => {
       try {
-        const updated = await inContext(() => this.options.runStore!.checkpoint(input, claim!.ownerToken, checkpointVersion, checkpoint));
-        checkpointVersion = updated.checkpointVersion!;
+        if (claim?.claimed) {
+          const updated = await inContext(() => this.options.runStore!.checkpoint(input, claim!.ownerToken, checkpointVersion, checkpoint));
+          checkpointVersion = updated.checkpointVersion!;
+        }
         snapshot = checkpoint;
       } catch (error) {
         checkpointFailed = true;
@@ -243,7 +307,7 @@ export class AgentService implements OnModuleDestroy {
     };
     try {
       control.signal?.throwIfAborted();
-      if (claim?.claimed && !restored) await saveCheckpoint({ version: 1, input: invocationInput });
+      if (claim?.claimed && !restored) await saveCheckpoint(snapshot);
       control.onStart?.();
       const run = this.options.withRequestContext ?? (async <T>(_cookie: string | undefined, action: () => Promise<T>) => action());
       const { memory, invocation, degraded } = await run(headers.cookie, async () => {
@@ -251,37 +315,65 @@ export class AgentService implements OnModuleDestroy {
         if (claim?.claimed && !restored?.context) await saveCheckpoint({ ...snapshot, context: { memory, degraded } });
         control.signal?.throwIfAborted();
         const invocation = restored?.final ? restored.final.response : await this.options.invokeAgent(invocationInput, memory, traceId, headers.cookie, { ...control,
-          ...(claim?.claimed ? {
-            graphPersistence: { checkpoint: restored?.graph, save: async graph => saveCheckpoint({ ...snapshot, graph }) },
-            budgetPersistence: { checkpoint: restored?.budget, save: async budget => saveCheckpoint({ ...snapshot, budget }) },
-            coordinatorPersistence: { checkpoint: restored?.coordinator, save: async coordinator => saveCheckpoint({ ...snapshot, coordinator }) },
-            routePersistence: { checkpoint: restored?.route, save: async route => saveCheckpoint({ ...snapshot, route }) },
-            preparationPersistence: { checkpoint: restored?.preparation, save: async preparation => saveCheckpoint({ ...snapshot, preparation }) },
-          } : {}),
+            graphPersistence: { checkpoint: snapshot.graph, save: async graph => saveCheckpoint({ ...snapshot, graph }) },
+            budgetPersistence: { checkpoint: snapshot.budget, save: async budget => saveCheckpoint({ ...snapshot, budget }) },
+            coordinatorPersistence: { checkpoint: snapshot.coordinator, save: async coordinator => saveCheckpoint({ ...snapshot, coordinator }) },
+            routePersistence: { checkpoint: snapshot.route, save: async route => saveCheckpoint({ ...snapshot, route }) },
+            preparationPersistence: { checkpoint: snapshot.preparation, save: async preparation => saveCheckpoint({ ...snapshot, preparation }) },
         });
         control.signal?.throwIfAborted();
         return { memory, invocation, degraded };
       });
       const payload: AgentChatResponse = restored?.final ? { ...restored.final.response } : { ...invocation, mode: "QUERY_OR_CANDIDATE", traceId };
-      if (degraded) payload.notices = ['MEMORY_READ_UNAVAILABLE'];
-      const nextPending = restored?.final ? restored.final.pending : invocation.clarification ? { question: invocation.clarification, originalMessage: invocationInput.message, answers: invocationInput.clarificationAnswers ?? [], expiresAt: Date.now() + 30 * 60_000 } : undefined;
+      if (degraded) payload.notices = [...new Set([...(payload.notices ?? []), 'MEMORY_READ_UNAVAILABLE' as const])];
+      const sourceGraphs = snapshot.coordinator ? snapshot.coordinator.tasks.flatMap(task => task.graph ? [task.graph] : []) : snapshot.graph ? [snapshot.graph] : [];
+      const questions = extractToolResults(sourceGraphs.flatMap(graphMessages), invocationInput.answeredQuestionIds).questionIds;
+      const preparation = snapshot.preparation;
+      const questionIds = questions.length ? questions : clarificationQuestionIds(invocation.clarification, preparation);
+      const bindings = preparation?.bindings?.length ? preparation.bindings
+        : invocation.clarification ? invocation.clarification.fields.map(field => ({ fieldId: field.id, questionId: invocation.clarification!.questionId, sourceFieldId: field.id })) : [];
+      const questionTargets = preparation?.questionTargets ?? [];
+      const targetTaskIds = preparation?.targetTaskIds ?? [];
+      const hasContinuationState = !!snapshot.coordinator || !!snapshot.graph;
+      const nextPending: PendingQuestion | undefined = restored?.final ? restored.final.pending : invocation.clarification ? {
+        question: invocation.clarification, originalMessage: invocationInput.message, answers: invocationInput.clarificationAnswers ?? [], expiresAt: Date.now() + 30 * 60_000,
+        // Without a checkpoint there is nothing safe to reopen; keep the legacy non-resumable question.
+        ...(hasContinuationState && bindings.length ? { continuation: { rootRequestId: invocationInput.rootRequestId ?? invocationInput.requestId,
+          answeredQuestionIds: invocationInput.answeredQuestionIds ?? [], questionIds, bindings, questionTargets, targetTaskIds,
+          coordinator: snapshot.coordinator, graph: snapshot.graph, route: snapshot.route, budget: snapshot.budget } } : {}),
+      } : undefined;
       const newTurns: ConversationTurn[] = [
         { role: "user", content: parsed.data.message },
         { role: "assistant", content: invocation.answer },
       ];
-      const nextMemory = restored?.memory ?? compactMemory(memory, newTurns);
-      // Freeze the result and the exact memory write before either external write.
-      // Recovery repeats a replacement with identical data, never appends the turn again.
+      // Freeze business results before optional summarization: recovery never repeats tools.
       finalizing = true;
+      if (claim?.claimed && !restored?.final) await saveCheckpoint(executionCheckpointSchema.parse({ ...snapshot, final: { version: 1, response: payload, pending: nextPending } }));
+      const memoryUnavailable = () => {
+        payload.notices = [...new Set([...(payload.notices ?? []), 'MEMORY_SAVE_UNAVAILABLE' as const])];
+        this.logEvent('agent_memory', { traceId, workspaceId: input.workspaceId, status: 'SAVE_FAILED' });
+      };
+      const rethrowControlFailure = (error: unknown) => {
+        control.signal?.throwIfAborted();
+        if (checkpointFailed || isServiceIdentityFailure(error) || getErrorCode(error) === 'AGENT_CHECKPOINT_UNAVAILABLE' || [401, 403].includes(getHttpStatus(error))) throw error;
+      };
+      let nextMemory = restored?.memory;
+      if (!nextMemory && !payload.notices?.includes('MEMORY_SAVE_UNAVAILABLE')) {
+        try {
+          nextMemory = await run(headers.cookie, () => this.options.compactMemory
+            ? this.options.compactMemory(memory, newTurns, invocationInput, traceId, { ...control,
+              budgetPersistence: { checkpoint: snapshot.budget, save: async budget => saveCheckpoint({ ...snapshot, budget }) } })
+            : compactConversationMemory(memory, newTurns));
+        } catch (error) { rethrowControlFailure(error); memoryUnavailable(); }
+      }
+      // Carry final shared usage into a subsequent clarification, including summary attempts.
+      if (nextPending?.continuation) nextPending.continuation.budget = snapshot.budget;
       if (claim?.claimed) await saveCheckpoint(executionCheckpointSchema.parse({ ...snapshot, final: { version: 1, response: payload, pending: nextPending }, memory: nextMemory }));
-      if (this.options.memoryStore) {
+      if (this.options.memoryStore && nextMemory) {
         try {
           const run = this.options.withRequestContext ?? (async <T>(_cookie: string | undefined, action: () => Promise<T>) => action());
           await run(headers.cookie, () => this.options.memoryStore!.save(parsed.data.workspaceId, parsed.data.conversationId, nextMemory));
-        } catch {
-          this.logEvent("agent_memory", { traceId, workspaceId: parsed.data.workspaceId, status: "SAVE_FAILED" });
-          payload.notices = [...(payload.notices ?? []), 'MEMORY_SAVE_UNAVAILABLE'];
-        }
+        } catch (error) { rethrowControlFailure(error); memoryUnavailable(); }
       }
       control.signal?.throwIfAborted();
       if (claim?.claimed) await inContext(() => this.options.runStore!.complete(parsed.data, claim!.ownerToken, { version: 1, response: payload, pending: nextPending }));
@@ -294,7 +386,7 @@ export class AgentService implements OnModuleDestroy {
     } catch (error) {
       const coordinationLost = control.signal?.reason instanceof ControlUnavailable;
       const cancelled = control.signal?.aborted === true && !coordinationLost;
-      const uncertain = checkpointFailed || finalizing || getErrorCode(error) === 'AGENT_TOOL_OUTCOME_UNKNOWN';
+      const uncertain = coordinationLost || checkpointFailed || finalizing || getErrorCode(error) === 'AGENT_TOOL_OUTCOME_UNKNOWN';
       if (claim?.claimed && !uncertain) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, cancelled ? 'CANCELLED' : 'FAILED')).catch(() => undefined);
       const timedOut = !cancelled && isTimeoutError(error);
       this.logEvent("agent_error", {
@@ -309,14 +401,109 @@ export class AgentService implements OnModuleDestroy {
       if (isServiceIdentityFailure(error)) {
         return { status: 503, body: { code: 'AGENT_RECOVERY_UNAVAILABLE', message: '助手暂时无法保存处理进度，请稍后再试。', traceId } };
       }
-      if (coordinationLost && !uncertain) return { status: 503, body: { code: 'AGENT_CONTROL_UNAVAILABLE', message: '助手暂时中断了处理，请先核对已有结果，再继续安排。', traceId } };
+      if (coordinationLost) return { status: 503, body: { code: 'AGENT_CONTROL_UNAVAILABLE', message: '助手暂时中断了处理，请先核对已有结果，再继续安排。', traceId } };
       return { status: status === 401 || status === 403 ? status : timedOut ? 504 : 502, body: {
         code: status === 401 ? "UNAUTHENTICATED" : status === 403 ? "WORKSPACE_FORBIDDEN" : uncertain ? 'AGENT_RECOVERY_UNAVAILABLE' : cancelled ? 'AGENT_CANCELLED' : timedOut ? "AGENT_REQUEST_TIMEOUT" : "AGENT_QUERY_FAILED",
-        message: status === 401 ? "请先登录" : status === 403 ? "无权访问该工作区" : uncertain ? '这次处理的结果还需要核对，已收到的内容会保留，请先找回结果。' : cancelled ? '已停止本次回复，未执行待确认的操作。' : timedOut ? "AI 助手响应超时，请稍后重试或使用人工页面继续操作。" : "AI 助手暂时无法完成请求，已收到的内容会保留，请稍后重试。",
+        message: status === 401 ? "请先登录" : status === 403 ? "无权访问该工作区" : uncertain ? '这次处理的状态还不确定，请先核对已有结果，避免重复安排。' : cancelled ? '已停止本次回复，未执行待确认的操作。' : timedOut ? '这次处理超时了，请先核对已有结果，再继续安排。' : '这次请求没能处理完成，请先核对已有结果，再继续安排。',
         traceId,
       } };
     } finally {
       this.activeConversations.delete(conversationKey);
+    }
+  }
+
+  async handleKnowledgeStatus(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    return this.handleKnowledgeAction(body, headers, false, async (workspaceId, signal) =>
+      this.options.knowledgeStudio!.inspect(workspaceId, signal));
+  }
+
+  async handleKnowledgeSync(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    return this.handleKnowledgeAction(body, headers, false, async (workspaceId, signal) =>
+      this.options.knowledgeStudio!.sync(workspaceId, signal));
+  }
+
+  async handleKnowledgeSearch(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    return this.handleKnowledgeAction(body, headers, true, async (workspaceId, signal, query) =>
+      this.options.knowledgeStudio!.searchTest(workspaceId, query!, signal));
+  }
+
+  async handleKnowledgeParseFile(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    const traceId = crypto.randomUUID();
+    if (headers.requestedWith !== 'XMLHttpRequest') {
+      return { status: 403, body: { code: 'CSRF_REJECTED', message: '请求来源校验失败。', traceId } };
+    }
+    const parsed = z.object({
+      workspaceId: z.string().uuid(),
+      filename: z.string().trim().min(1).max(255),
+      contentBase64: z.string().min(1).max(21 * 1024 * 1024),
+      visionMode: z.enum(['vlm', 'ocr']).optional().default('vlm'),
+    }).strict().safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { code: 'INVALID_DOCUMENT_UPLOAD', message: '文件格式或大小不合规（请控制在 15MB 以内）。', traceId } };
+    }
+    if (!this.options.knowledgeStudio?.parseDocument) {
+      return { status: 503, body: { code: 'DOC_PARSER_UNAVAILABLE', message: '本地文档解析与多模态识别服务暂未启动。', traceId } };
+    }
+    const signal = AbortSignal.timeout(180_000);
+    const inContext = this.options.withRequestContext ?? (async <R>(_cookie: string | undefined, fn: () => Promise<R>) => fn());
+    try {
+      const data = await inContext(headers.cookie, async () => {
+        await this.options.authorizeWorkspace?.(parsed.data.workspaceId);
+        return this.options.knowledgeStudio!.parseDocument!(parsed.data.filename, parsed.data.contentBase64, parsed.data.visionMode, signal);
+      });
+      return { status: 200, body: data };
+    } catch (error) {
+      const status = getHttpStatus(error);
+      return {
+        status: status === 401 || status === 403 || status === 400 || status === 413 ? status : 502,
+        body: {
+          code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'DOC_PARSE_FAILED',
+          message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : status === 413 ? '文件超过 15MB 限制，请压缩后再传。' : '文档解析或图片识别没成功，请检查文件是否损坏或加密。',
+          traceId,
+        },
+      };
+    }
+  }
+
+  private async handleKnowledgeAction<T>(
+    body: unknown,
+    headers: { requestedWith?: string; cookie?: string },
+    requireQuery: boolean,
+    action: (workspaceId: string, signal: AbortSignal, query?: string) => Promise<T>,
+  ): Promise<{ status: number; body: T | { code: string; message: string; traceId: string } }> {
+    const traceId = crypto.randomUUID();
+    if (headers.requestedWith !== 'XMLHttpRequest') {
+      return { status: 403, body: { code: 'CSRF_REJECTED', message: '请求来源校验失败。', traceId } };
+    }
+    const schema = requireQuery
+      ? z.object({ workspaceId: z.string().uuid(), query: z.string().trim().min(1).max(1000) }).strict()
+      : z.object({ workspaceId: z.string().uuid() }).strict();
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { code: 'INVALID_AGENT_REQUEST', message: requireQuery ? '请输入有效的检索测试问题。' : '工作区标识不合法。', traceId } };
+    }
+    if (!this.options.knowledgeStudio) {
+      return { status: 503, body: { code: 'KNOWLEDGE_STUDIO_UNAVAILABLE', message: '知识库检索服务暂不可用。', traceId } };
+    }
+    const signal = AbortSignal.timeout(30_000);
+    const inContext = this.options.withRequestContext ?? (async <R>(_cookie: string | undefined, fn: () => Promise<R>) => fn());
+    try {
+      const data = await inContext(headers.cookie, async () => {
+        await this.options.authorizeWorkspace?.(parsed.data.workspaceId);
+        const query = 'query' in parsed.data && typeof parsed.data.query === 'string' ? parsed.data.query : undefined;
+        return action(parsed.data.workspaceId, signal, query);
+      });
+      return { status: 200, body: data };
+    } catch (error) {
+      const status = getHttpStatus(error);
+      return {
+        status: status === 401 || status === 403 ? status : 502,
+        body: {
+          code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'KNOWLEDGE_STUDIO_FAILED',
+          message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : '知识库向量或检索服务暂时不可用，请稍后重试。',
+          traceId,
+        },
+      };
     }
   }
 }
@@ -333,26 +520,16 @@ async function loadMemory(
   try {
     return { memory: await memoryStore.load(workspaceId, conversationId), degraded: false };
   } catch (error) {
-    if (getHttpStatus(error) === 401 || getHttpStatus(error) === 403) throw error;
+    if (isServiceIdentityFailure(error) || getHttpStatus(error) === 401 || getHttpStatus(error) === 403) throw error;
     logEvent("agent_memory", { traceId, workspaceId, status: "LOAD_FAILED" });
     return { memory: { summary: "", recentTurns: sessions.get(workspaceId, conversationId), preferences: [] }, degraded: true };
   }
 }
 
-function compactMemory(memory: AgentMemoryContext, newTurns: ConversationTurn[]): AgentMemoryContext {
-  const allTurns = [...memory.recentTurns, ...newTurns].filter((turn) => turn.content.trim().length > 0);
-  const dropped = allTurns.slice(0, -6);
-  return {
-    preferences: memory.preferences,
-    recentTurns: allTurns.slice(-6),
-    summary: appendSummary(memory.summary, dropped),
-  };
-}
-
-function appendSummary(existing: string, dropped: ConversationTurn[]): string {
-  if (dropped.length === 0) return existing || "近期对话尚未压缩。";
-  const snippets = dropped.map((turn) => `${turn.role === "user" ? "教师" : "助手"}：${turn.content.replace(/\s+/g, " ").slice(0, 180)}`);
-  return [...(existing === "近期对话尚未压缩。" ? [] : [existing]), ...snippets].join("\n").slice(-2_000);
+/** Falls back to the rendered question only when no tool receipt named its source question. */
+function clarificationQuestionIds(question: AgentChatResponse['clarification'], preparation: ExecutionCheckpoint['preparation']): string[] {
+  if (preparation?.questionIds?.length) return preparation.questionIds;
+  return question ? [...new Set([question.questionId, ...(preparation?.bindings ?? []).map(binding => binding.questionId)])] : [];
 }
 
 function isTimeoutError(error: unknown) {

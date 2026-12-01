@@ -33,18 +33,7 @@ class AgentCandidateStatusIntegrationTest {
     @Test
     void browserReadsAuthorizedStatusWithoutExecutingOrLeakingPayloads() throws Exception {
         Cookie owner = register("candidate-owner");
-        String body = """
-                {"teacherExternalId":"%s","timezone":"Asia/Shanghai","weekStartsOn":1,
-                 "students":[{"displayName":"Test student"}],"subjects":[{"name":"Test subject"}],
-                 "compensationRule":{"effectiveFrom":"2026-08-01","monthlyBaseSalaryFen":500000,
-                  "monthlyObligationMinutes":60,"bottomSalaryStrategy":"FULL","shortfallDeductionPerHourFen":0,
-                  "durationBasis":"ACTUAL","thresholdStrategy":"SPLIT_BY_MINUTE","headcountBasis":"ACTUAL_ATTENDANCE",
-                  "oneToOneHourlyRateFen":12000,"groupRateBands":[],"outcomePolicies":[]}}
-                """.formatted(UUID.randomUUID());
-        String workspace = json.readTree(mvc.perform(post("/api/workspaces/bootstrap").cookie(owner)
-                .header("X-Requested-With", "XMLHttpRequest").header("Idempotency-Key", UUID.randomUUID())
-                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString()).path("workspace").path("id").asText();
+        String workspace = createWorkspace(owner);
         Cookie other = register("candidate-other");
         Map<String, String> kinds = Map.of(
                 "CREATE_LESSON", "LESSON", "CONFIRM_LESSON", "CONFIRMATION",
@@ -80,6 +69,52 @@ class AgentCandidateStatusIntegrationTest {
         mvc.perform(get(endpoint(workspace, last)).cookie(other)).andExpect(status().isForbidden());
         mvc.perform(get(endpoint(workspace, UUID.randomUUID())).cookie(owner)).andExpect(status().isNotFound());
         mvc.perform(get(endpoint(UUID.randomUUID().toString(), last)).cookie(owner)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void createdStudentReceiptSurvivesReplayWithAnExistingNamesake() throws Exception {
+        Cookie owner = register("candidate-student-owner");
+        Cookie other = register("candidate-student-other");
+        String workspace = createWorkspace(owner);
+        String catalog = "/api/workspaces/" + workspace + "/agent/catalog-mutation-candidates";
+        String body = json.writeValueAsString(Map.of("command", Map.of("type", "CREATE_STUDENT",
+                "displayName", "Test student", "disambiguationNote", "new entry"),
+                "sourceMessage", "Test scheduling dependency", "idempotencyKey", UUID.randomUUID().toString()));
+        var candidate = json.readTree(mvc.perform(post(catalog).cookie(owner).header("X-Requested-With", "XMLHttpRequest")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        UUID candidateId = UUID.fromString(candidate.path("id").asText());
+        mvc.perform(get(endpoint(workspace, candidateId)).cookie(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdStudentId").doesNotExist());
+        String execute = catalog + "/" + candidateId + "/execute";
+        var first = json.readTree(mvc.perform(post(execute).cookie(owner).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("EXECUTED"))
+                .andReturn().getResponse().getContentAsString());
+        UUID studentId = UUID.fromString(first.path("executedEntityId").asText());
+        mvc.perform(post(execute).cookie(owner).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.executedEntityId").value(studentId.toString()));
+        mvc.perform(get(endpoint(workspace, candidateId)).cookie(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdStudentId").value(studentId.toString()));
+        mvc.perform(get(endpoint(workspace, candidateId)).cookie(other)).andExpect(status().isForbidden());
+        var bootstrap = json.readTree(mvc.perform(get("/api/workspaces/" + workspace + "/bootstrap").cookie(owner))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(bootstrap.path("students").size()).isEqualTo(2);
+        assertThat(bootstrap.path("students").findValues("id")).anyMatch(id -> studentId.toString().equals(id.asText()));
+    }
+
+    private String createWorkspace(Cookie owner) throws Exception {
+        String body = """
+                {"teacherExternalId":"%s","timezone":"Asia/Shanghai","weekStartsOn":1,
+                 "students":[{"displayName":"Test student"}],"subjects":[{"name":"Test subject"}],
+                 "compensationRule":{"effectiveFrom":"2026-08-01","monthlyBaseSalaryFen":500000,
+                  "monthlyObligationMinutes":60,"bottomSalaryStrategy":"FULL","shortfallDeductionPerHourFen":0,
+                  "durationBasis":"ACTUAL","thresholdStrategy":"SPLIT_BY_MINUTE","headcountBasis":"ACTUAL_ATTENDANCE",
+                  "oneToOneHourlyRateFen":12000,"groupRateBands":[],"outcomePolicies":[]}}
+                """.formatted(UUID.randomUUID());
+        return json.readTree(mvc.perform(post("/api/workspaces/bootstrap").cookie(owner)
+                .header("X-Requested-With", "XMLHttpRequest").header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).path("workspace").path("id").asText();
     }
 
     private String endpoint(String workspace, UUID candidate) {

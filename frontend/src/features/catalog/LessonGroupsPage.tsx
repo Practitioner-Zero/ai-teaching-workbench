@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Plus } from 'lucide-react'
 import { lessonGroupApi, workspaceApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
@@ -37,14 +38,14 @@ export function LessonGroupsPage() {
   return (
     <>
       <Header title="常用班组" subtitle="保存固定学生组合，排课时一键带入后仍可调整" backTo="/settings" />
-      <section className="catalog-summary lesson-group-summary">
-        <div><span>可用班组</span><b>{activeGroups.length}</b></div>
-        <button className="primary-button" type="button" onClick={() => setEditing(null)}>＋ 新增班组</button>
+      <section className="catalog-summary catalog-summary-v3">
+        <div><span>可用班组</span><b>{activeGroups.length}</b><small>组固定班课名单可直接套用</small></div>
+        <button className="catalog-add-button" type="button" onClick={() => setEditing(null)}><Plus size={17} aria-hidden="true" />新增班组</button>
       </section>
       {groups.length === 0 ? (
         <EmptyState title="先保存一个常用班组" description="为固定班课组合命名后，单次排课和周期排课都可一键带入学生。" action={<button className="primary-button" type="button" onClick={() => setEditing(null)}>新增班组</button>} />
       ) : (
-        <div className="catalog-groups lesson-group-list">
+        <div className="catalog-groups">
           <LessonGroupSection title="正在使用" groups={activeGroups} onEdit={setEditing} />
           <LessonGroupSection title="已归档" groups={archivedGroups} onEdit={setEditing} muted />
         </div>
@@ -57,12 +58,12 @@ export function LessonGroupsPage() {
 function LessonGroupSection({ title, groups, onEdit, muted = false }: { title: string; groups: LessonGroupView[]; onEdit: (group: LessonGroupView) => void; muted?: boolean }) {
   if (groups.length === 0) return null
   return <section className={muted ? 'catalog-group is-muted' : 'catalog-group'}>
-    <div className="section-title"><h2>{title}</h2><span className="muted">{groups.length} 组</span></div>
-    <div className="catalog-list">
+    <div className="catalog-group-heading"><div><span>{muted ? '历史组合' : '当前组合'}</span><h2>{title}</h2></div><b>{groups.length}</b></div>
+    <div className="catalog-list catalog-list-v3">
       {groups.map((group) => <button type="button" key={group.id} onClick={() => onEdit(group)}>
         <span className="catalog-monogram group-monogram" aria-hidden="true">{group.students.length}</span>
         <span className="catalog-item-copy"><b>{group.name}</b><small>{group.students.map((student) => student.displayName).join('、')}</small></span>
-        <span className="catalog-edit-label">编辑</span>
+        <span className="catalog-edit-label"><span>编辑</span><ChevronRight size={16} aria-hidden="true" /></span>
       </button>)}
     </div>
   </section>
@@ -73,13 +74,15 @@ function LessonGroupEditorSheet({ workspaceId, students, group, onClose }: { wor
   const [name, setName] = useState('')
   const [studentIds, setStudentIds] = useState<string[]>([])
   const [status, setStatus] = useState<LessonGroupStatus>('ACTIVE')
+  const [confirmingArchive, setConfirmingArchive] = useState(false)
   const [formError, setFormError] = useState<string>()
   const selectedIds = group?.students.map((student) => student.id) ?? []
 
   useEffect(() => {
     setName(group?.name ?? '')
     setStudentIds(selectedIds)
-    setStatus(group?.status ?? 'ACTIVE')
+    setStatus(group?.status === 'ARCHIVED' ? 'ARCHIVED' : 'ACTIVE')
+    setConfirmingArchive(false)
     setFormError(undefined)
   }, [group, selectedIds.join(',')])
 
@@ -106,11 +109,6 @@ function LessonGroupEditorSheet({ workspaceId, students, group, onClose }: { wor
     setStudentIds((current) => current.includes(studentId) ? current.filter((id) => id !== studentId) : [...current, studentId])
     setFormError(undefined)
   }
-  function archive() {
-    if (!group || !window.confirm(`归档“${group.name}”？已排课程不受影响，之后不会再出现在排课快捷选择中。`)) return
-    setFormError(undefined)
-    archiveMutation.mutate()
-  }
 
   return <BottomSheet open={group !== undefined} title={isEditing ? '编辑常用班组' : '新增常用班组'} description="班组只保存学生组合；每次排课仍可临时增删学生" onClose={isBusy ? () => undefined : onClose} footer={<button className="primary-button" type="submit" form="lesson-group-editor-form" disabled={isBusy}>{isBusy ? '正在保存…' : '保存班组'}</button>}>
     <form className="form-grid" id="lesson-group-editor-form" onSubmit={(event: FormEvent) => { event.preventDefault(); setFormError(undefined); saveMutation.mutate() }} noValidate>
@@ -127,7 +125,19 @@ function LessonGroupEditorSheet({ workspaceId, students, group, onClose }: { wor
         {formError && studentIds.length < 2 && <span className="field-error" role="alert">{formError}</span>}
       </fieldset>
       {isEditing && <fieldset className="choice-field"><legend>使用状态</legend><div className="catalog-status-options"><button className={status === 'ACTIVE' ? 'active' : ''} type="button" onClick={() => setStatus('ACTIVE')}><b>启用</b><span>可用于新排课</span></button><button className={status === 'ARCHIVED' ? 'active danger' : ''} type="button" onClick={() => setStatus('ARCHIVED')}><b>已归档</b><span>仅保留组合记录</span></button></div></fieldset>}
-      {isEditing && group?.status === 'ACTIVE' && <button className="archive-group-button" type="button" disabled={isBusy} onClick={archive}>归档此班组</button>}
+      {isEditing && group?.status === 'ACTIVE' && (
+        confirmingArchive ? (
+          <div className="glass-confirm-inline" role="region" aria-label="确认归档班组">
+            <p>归档“{group.name}”后，已排课程不受影响，之后不再出现在快捷带入中。</p>
+            <div>
+              <button className="secondary-button compact" type="button" disabled={isBusy} onClick={() => setConfirmingArchive(false)}>取消</button>
+              <button className="secondary-button danger-button compact" type="button" disabled={isBusy} onClick={() => { setFormError(undefined); archiveMutation.mutate() }}>{archiveMutation.isPending ? '正在归档…' : '确认归档'}</button>
+            </div>
+          </div>
+        ) : (
+          <button className="archive-group-button" type="button" disabled={isBusy} onClick={() => setConfirmingArchive(true)}>归档此班组</button>
+        )
+      )}
       {formError && name.trim() && studentIds.length >= 2 && <p className="form-submit-error" role="alert">{formError}</p>}
     </form>
   </BottomSheet>

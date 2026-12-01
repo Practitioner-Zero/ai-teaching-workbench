@@ -23,4 +23,13 @@ public class AgentConversationController {
             @RequestParam(defaultValue = "0") int offset) {
         return service.history(workspaceId, conversationId, offset);
     }
+
+    @PostMapping("/{conversationId}/rewind")
+    public AgentConversationService.RewindResult rewind(
+            @PathVariable UUID workspaceId, @PathVariable UUID conversationId,
+            @RequestBody(required = false) RewindRequest request) {
+        return service.rewind(workspaceId, conversationId, request == null ? null : request.requestId());
+    }
+
+    public record RewindRequest(UUID requestId) {}
 }

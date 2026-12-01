@@ -7,8 +7,7 @@ const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   esbuild: { jsx: 'automatic' },
   optimizeDeps: {
-    noDiscovery: true,
-    include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client', 'react-router-dom', '@tanstack/react-query', 'ai', '@ai-sdk/react', '@radix-ui/react-select', '@radix-ui/react-popover', 'react-day-picker', 'react-day-picker/locale'],
+    include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client', 'react-router-dom', '@tanstack/react-query', 'ai', '@ai-sdk/react', '@radix-ui/react-select', '@radix-ui/react-popover', 'react-day-picker', 'react-day-picker/locale', 'vaul', 'sonner', 'motion/react', 'lucide-react'],
   },
   server: { host: '127.0.0.1', port: 5179, strictPort: true },
 })

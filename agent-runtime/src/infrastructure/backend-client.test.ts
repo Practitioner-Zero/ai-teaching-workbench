@@ -2,6 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackendClient } from './backend-client.js';
 
+test('trusted worker grants survive cookie-free nesting and reject caller-supplied identities', async () => {
+  const original = globalThis.fetch;
+  const seen: Headers[] = [];
+  globalThis.fetch = async (_url, init) => { seen.push(new Headers(init?.headers)); return Response.json({ ok: true }); };
+  try {
+    const client = createBackendClient('http://backend.invalid', 'fixture-service-identity');
+    const context = { use: async <T>(action: (identity: { dispatchId: string; grantToken: string }) => Promise<T>) => action({ dispatchId: 'dispatch', grantToken: 'short-lived' }) };
+    await client.withCookie('session=browser', () => client.withWorker(context, async () => {
+      await client.withCookie(undefined, () => client.request('/worker'));
+      await assert.rejects(client.withCookie('session=other', () => client.request('/mixed')), /Mixed backend identities/);
+    }));
+    assert.equal(seen[0].get('Cookie'), null);
+    assert.equal(seen[0].get('X-Agent-Service-Token'), 'fixture-service-identity');
+    assert.equal(seen[0].get('X-Agent-Dispatch-Id'), 'dispatch');
+    assert.equal(seen[0].get('X-Agent-Dispatch-Grant'), 'short-lived');
+    await assert.rejects(client.request('/spoof', { headers: { 'X-Agent-Dispatch-Grant': 'spoof' } }), /trusted context/);
+    await client.request('/outside');
+    assert.equal(seen[1].get('X-Agent-Dispatch-Grant'), null);
+  } finally { globalThis.fetch = original; }
+});
+
 test('backend identity and cancellation remain scoped to each client and asynchronous request', async () => {
   const originalFetch = globalThis.fetch;
   const calls: Array<{ path: string; cookie: string | null; signal: AbortSignal }> = [];

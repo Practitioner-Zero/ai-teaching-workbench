@@ -7,6 +7,7 @@ import { candidateKey } from './tool-results.js';
 import { businessFailureMessage } from '../domain/user-errors.js';
 import { modelUsage } from '../models/model-runtime.js';
 import { prepareModelContext } from '../context/model-context.js';
+import { resolveStudentTool } from './schedule-student.js';
 
 const State = Annotation.Root({
   ...MessagesAnnotation.spec,
@@ -27,6 +28,8 @@ export const graphCheckpointSchema = z.object({
   rounds: z.number().int().min(0).max(10), calls: z.number().int().min(0).max(40),
   tokens: z.number().int().nonnegative().optional(),
   receipts: z.record(z.string(), receiptSchema), pending: z.string().optional(),
+  resolvedStudentIds: z.array(z.string().uuid()).max(40).optional(),
+  cancelled: z.literal(true).optional(),
 }).strict();
 export type GraphCheckpoint = z.infer<typeof graphCheckpointSchema>;
 export type GraphPersistence = { checkpoint?: GraphCheckpoint; save: (checkpoint: GraphCheckpoint) => Promise<void> };
@@ -35,7 +38,7 @@ const replayable = new Set(['request_clarification', 'get_knowledge_rules', 'get
   'get_workspace_catalog', 'get_pending_lessons', 'get_scheduled_lessons', 'create_lesson_candidate',
   'create_lesson_mutation_candidate', 'create_confirmation_candidate', 'create_recurring_schedule_candidate',
   'create_student_candidate', 'update_student_candidate', 'create_subject_candidate', 'update_subject_candidate',
-  'create_knowledge_rule_candidate']);
+  'create_knowledge_rule_candidate', resolveStudentTool]);
 export function canResumeGraph(checkpoint: GraphCheckpoint): boolean {
   if (!checkpoint.pending) return true;
   const messages = mapStoredMessagesToChatMessages(checkpoint.messages.map(message => ({ ...message, data: {
@@ -52,7 +55,7 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
   const restored = persistence?.checkpoint ? graphCheckpointSchema.parse(persistence.checkpoint) : undefined;
   const save = async (state: typeof State.State, phase: GraphCheckpoint['phase'], pending?: string) => {
     try {
-      await persistence?.save(graphCheckpointSchema.parse({ version: 1, phase, messages: mapChatMessagesToStoredMessages(state.messages), rounds: state.rounds, calls: state.calls, tokens: state.tokens, receipts: state.receipts, ...(pending ? { pending } : {}) }));
+      await persistence?.save(graphCheckpointSchema.parse({ version: 1, phase, messages: mapChatMessagesToStoredMessages(state.messages), rounds: state.rounds, calls: state.calls, tokens: state.tokens, receipts: state.receipts, resolvedStudentIds: restored?.resolvedStudentIds, ...(pending ? { pending } : {}) }));
     } catch (error) {
       if (isControlFailure(error)) throw error;
       throw Object.assign(new Error('Graph checkpoint unavailable'), { code: 'AGENT_CHECKPOINT_UNAVAILABLE' });
@@ -99,6 +102,8 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
           try {
             const selected = directory.get(call.name);
             if (!selected) throw Object.assign(new Error('Unknown capability'), { status: 400 });
+            if (last.tool_calls?.some(item => item.name === resolveStudentTool) && last.tool_calls.length !== 1)
+              throw Object.assign(new Error('Resolve one student before further tools'), { status: 422 });
             const result = await selected.invoke(call.args, config);
             receipt = { content: typeof result === 'string' ? result : JSON.stringify(result), failed: false };
           } catch (error) {
@@ -117,6 +122,11 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
         }
         messages.push(new ToolMessage({ content: receipt.content, tool_call_id: call.id, name: call.name, status: receipt.failed ? 'error' : 'success' }));
       }
+      if (needsStudentChoice(messages)) {
+        const output = [...messages, new AIMessage('请先选定这节课的学生，选好后我会继续原来的安排。')];
+        await save({ ...state, messages: [...state.messages, ...output], calls, receipts }, 'done');
+        return { messages: output, calls, receipts };
+      }
       await save({ ...state, messages: [...state.messages, ...messages], calls, receipts }, 'reason');
       return { messages, calls, receipts };
     })
@@ -126,8 +136,13 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
       const last = state.messages.at(-1);
       return last && AIMessage.isInstance(last) && last.tool_calls?.length ? 'tools' : END;
     }, ['tools', END])
-    .addEdge('tools', 'reason')
+    .addConditionalEdges('tools', (state) => AIMessage.isInstance(state.messages.at(-1)!) ? END : 'reason', [END, 'reason'])
     .compile();
+}
+
+function needsStudentChoice(messages: ToolMessage[]): boolean {
+  return messages.some(message => message.name === resolveStudentTool && message.status === 'success'
+    && typeof message.content === 'string' && JSON.parse(message.content).kind === 'CLARIFICATION');
 }
 
 export function isControlFailure(error: unknown): boolean {

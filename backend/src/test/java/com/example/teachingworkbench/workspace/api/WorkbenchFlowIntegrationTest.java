@@ -77,6 +77,7 @@ class WorkbenchFlowIntegrationTest {
         jdbc.update("DELETE FROM student");
         jdbc.update("DELETE FROM subject");
         jdbc.update("DELETE FROM teacher_workspace");
+        jdbc.update("DELETE FROM user_session");
         jdbc.update("DELETE FROM app_user");
         jdbc.update("INSERT INTO app_user(id, username, password_hash, status) VALUES (?, ?, ?, ?)", approvalUserId, "approval-fixture", "test-only", "ACTIVE");
     }

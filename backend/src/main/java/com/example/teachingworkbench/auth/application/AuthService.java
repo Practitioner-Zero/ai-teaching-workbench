@@ -59,7 +59,12 @@ public class AuthService {
     public AppUserEntity requireByToken(String token) {
         UserSessionEntity session = sessions.findActive(hash(token));
         if (session == null) return null;
-        return users.selectById(session.getUserId());
+        AppUserEntity user = users.selectById(session.getUserId());
+        return user != null && "ACTIVE".equals(user.getStatus()) ? user : null;
+    }
+
+    public String sessionTokenHash(String token) {
+        return token == null || token.isBlank() ? null : hash(token);
     }
 
     public void logout(String token) { if (token != null && !token.isBlank()) sessions.deleteByTokenHash(hash(token)); }

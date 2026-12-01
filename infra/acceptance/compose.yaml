@@ -1,0 +1,47 @@
+name: teaching-harness-acceptance
+
+# Dedicated acceptance services; never mount application databases or model files.
+services:
+  redis:
+    image: redis:7.4.2-alpine
+    command: [redis-server, --appendonly, "yes", --appendfsync, always]
+    ports: ["127.0.0.1:16379:6379"]
+    volumes: [redis-acceptance:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  milvus:
+    image: milvusdb/milvus:v2.6.4
+    command: [milvus, run, standalone]
+    security_opt: [seccomp:unconfined]
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+      DEPLOY_MODE: STANDALONE
+    ports: ["127.0.0.1:19530:19530", "127.0.0.1:19091:9091"]
+    volumes:
+      - milvus-acceptance:/var/lib/milvus
+      - ./embed-etcd.yaml:/milvus/configs/embedEtcd.yaml:ro
+    healthcheck:
+      test: [CMD, curl, -f, http://localhost:9091/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.139.0
+    command: [--config=/etc/otelcol/config.yaml]
+    ports: ["127.0.0.1:4318:4318"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - ../../output/harness-acceptance/otel:/evidence
+
+volumes:
+  redis-acceptance:
+  milvus-acceptance:

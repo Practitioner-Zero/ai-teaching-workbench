@@ -9,6 +9,7 @@ agent-runtime/node_modules/
 
 # Backend
 backend/target/
+backend/target-validation/
 backend/.mvn/wrapper/maven-wrapper.jar
 
 # Local environment
@@ -36,8 +37,11 @@ output/postgresql-workbench-data/
 /.cache/
 /.codegraph/
 /.playwright-cli/
+/frontend/.playwright-cli/
 /.vite/
 /output/
+/frontend/output/
+/tools/**/node_modules/
 /页面截图/
 **/.runtime-*
 *.local.ps1

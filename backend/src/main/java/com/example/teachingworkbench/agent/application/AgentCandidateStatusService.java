@@ -1,5 +1,6 @@
 package com.example.teachingworkbench.agent.application;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.example.teachingworkbench.agent.persistence.AgentCandidateMapper;
 import com.example.teachingworkbench.shared.api.ApiException;
 import org.springframework.http.HttpStatus;
@@ -40,8 +41,11 @@ public class AgentCandidateStatusService {
                     ? "EXPIRED" : "READY_FOR_CONFIRMATION";
             default -> throw new IllegalStateException("Unknown candidate status");
         };
-        return new CandidateStatusView(row.id(), kind, status, row.expiresAt());
+        UUID createdStudentId = "CATALOG_CREATE_STUDENT".equals(row.commandType()) && "EXECUTED".equals(status)
+                ? row.executedEntityId() : null;
+        return new CandidateStatusView(row.id(), kind, status, row.expiresAt(), createdStudentId);
     }
 
-    public record CandidateStatusView(UUID id, String kind, String status, OffsetDateTime expiresAt) {}
+    public record CandidateStatusView(UUID id, String kind, String status, OffsetDateTime expiresAt,
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) UUID createdStudentId) {}
 }

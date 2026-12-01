@@ -215,6 +215,7 @@ public final class AgentApiModels {
             UUID id,
             String status,
             CatalogMutationCandidatePreview preview,
-            OffsetDateTime expiresAt) {
+            OffsetDateTime expiresAt,
+            UUID executedEntityId) {
     }
 }

@@ -1,5 +1,6 @@
 import { ValueSelect } from "./ThemedControls"
 import { useRef, useState, type FormEvent } from 'react'
+import { Plus, Sparkles, X } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
 import { workspaceApi } from '../api/client'
 import { getRequestError } from '../api/errors'
@@ -131,14 +132,14 @@ export function WorkspaceRequired() {
   return (
     <section className="workspace-entry">
       <div className="entry-intro">
-        <span className="entry-kicker">TEACHER LEDGER</span>
-        <h1>先把你的教学规则<br />装进工作台</h1>
-        <p>创建后即可人工排课、确认到课，并按同一套规则自动累计义务课时与绩效课酬。</p>
+        <div className="entry-intro-kicker"><span>SETUP / WORKBENCH</span><i>01 — 03</i></div>
+        <h1>创建教学工作台</h1>
+        <p>填写学生、科目和课酬规则，完成后就可以开始排课。</p>
       </div>
 
       <form className="entry-panel setup-form" onSubmit={handleCreate} noValidate>
           <div className="setup-section">
-            <div className="entry-section-heading"><span>01 · 教学对象</span><b>学生与科目</b><small>每行填写一项，后续排课直接选择。</small></div>
+            <div className="entry-section-heading"><span>01 / 03 · 教学对象</span><b>学生与科目</b><small>每行填写一项，后续排课直接选择。</small></div>
             <Field label="学生" error={errors.students} hint="支持多名学生，每行一名；可写成“姓名｜备注”。">
               <TextArea value={form.students} placeholder={'林同学｜初二\n周同学｜高一'} onChange={(event) => { setForm((current) => ({ ...current, students: event.target.value })); setErrors((current) => ({ ...current, students: '' })) }} />
             </Field>
@@ -148,7 +149,7 @@ export function WorkspaceRequired() {
           </div>
 
           <div className="setup-section">
-            <div className="entry-section-heading"><span>02 · 固定薪资</span><b>底薪与义务课时</b><small>按自然月统计，金额填写人民币元。</small></div>
+            <div className="entry-section-heading"><span>02 / 03 · 固定薪资</span><b>底薪与义务课时</b><small>按自然月统计，金额填写人民币元。</small></div>
             <div className="form-row">
               <Field label="月度底薪（元）" error={errors.monthlyBaseSalaryYuan}>
                 <TextInput type="number" min="0" step="0.01" inputMode="decimal" value={form.monthlyBaseSalaryYuan} onChange={(event) => setForm((current) => ({ ...current, monthlyBaseSalaryYuan: event.target.value }))} />
@@ -173,7 +174,7 @@ export function WorkspaceRequired() {
           </div>
 
           <div className="setup-section">
-            <div className="entry-section-heading"><span>03 · 绩效课酬</span><b>一对一与班课费率</b><small>超出义务课时的部分按小时费率计算。</small></div>
+            <div className="entry-section-heading"><span>03 / 03 · 绩效课酬</span><b>一对一与班课费率</b><small>超出义务课时的部分按小时费率计算。</small></div>
             <Field label="一对一课酬（元 / 小时）" error={errors.oneToOneHourlyRateYuan}>
               <TextInput type="number" min="0" step="0.01" inputMode="decimal" value={form.oneToOneHourlyRateYuan} onChange={(event) => setForm((current) => ({ ...current, oneToOneHourlyRateYuan: event.target.value }))} />
             </Field>
@@ -186,12 +187,12 @@ export function WorkspaceRequired() {
                     <TextInput aria-label="最少人数" type="number" min="1" inputMode="numeric" value={band.minHeadcount} onChange={(event) => updateRateBand(band.id, 'minHeadcount', event.target.value)} />
                     <TextInput aria-label="最多人数" type="number" min="1" inputMode="numeric" value={band.maxHeadcount} onChange={(event) => updateRateBand(band.id, 'maxHeadcount', event.target.value)} />
                     <TextInput aria-label="班课小时费率" type="number" min="0" step="0.01" inputMode="decimal" value={band.hourlyRateYuan} onChange={(event) => updateRateBand(band.id, 'hourlyRateYuan', event.target.value)} />
-                    <button className="remove-row-button" type="button" aria-label="删除该费率档位" disabled={form.rateBands.length === 1} onClick={() => setForm((current) => ({ ...current, rateBands: current.rateBands.filter((item) => item.id !== band.id) }))}>×</button>
+                    <button className="remove-row-button" type="button" aria-label="删除该费率档位" disabled={form.rateBands.length === 1} onClick={() => setForm((current) => ({ ...current, rateBands: current.rateBands.filter((item) => item.id !== band.id) }))}><X size={15} aria-hidden="true" /></button>
                   </div>
                 ))}
               </div>
               {errors.rateBands && <span className="field-error" role="alert">{errors.rateBands}</span>}
-              <button className="add-row-button" type="button" onClick={() => setForm((current) => ({ ...current, rateBands: [...current.rateBands, newRateBand()] }))}>＋ 添加人数档位</button>
+              <button className="add-row-button" type="button" onClick={() => setForm((current) => ({ ...current, rateBands: [...current.rateBands, newRateBand()] }))}><Plus size={15} aria-hidden="true" />添加人数档位</button>
             </fieldset>
           </div>
 
