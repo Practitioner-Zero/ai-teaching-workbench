@@ -35,7 +35,9 @@ const queryClient = new QueryClient({
 const RADIX_THEME_MAP = {
   a: { accentColor: 'sky', grayColor: 'slate' },
   b: { accentColor: 'jade', grayColor: 'sage' },
-  c: { accentColor: 'amber', grayColor: 'sand' },
+  c: { accentColor: 'indigo', grayColor: 'slate' },
+  d: { accentColor: 'grass', grayColor: 'sage' },
+  e: { accentColor: 'amber', grayColor: 'sand' },
 } as const
 
 function ThemedRadixRoot({ children }: { children: ReactNode }) {

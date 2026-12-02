@@ -3,10 +3,21 @@ import { z } from 'zod';
 import type { AgentMemoryContext } from '../agent/agent.contracts.js';
 import type { ConversationTurn } from './session-store.js';
 
+export const memorySummaryRawSchema = z.object({
+  topics: z.array(z.string()).default([]),
+  unresolved: z.array(z.string()).default([]),
+});
 export const memorySummarySchema = z.object({
   topics: z.array(z.string().trim().min(1).max(180)).max(4),
   unresolved: z.array(z.string().trim().min(1).max(180)).max(4),
 }).strict();
+export function normalizeMemorySummary(raw: z.infer<typeof memorySummaryRawSchema>): MemorySummary {
+  const clean = (items: string[]) => items.map(item => item.trim().slice(0, 180)).filter(Boolean).slice(0, 4);
+  return memorySummarySchema.parse({
+    topics: clean(raw.topics),
+    unresolved: clean(raw.unresolved),
+  });
+}
 export type MemorySummary = z.infer<typeof memorySummarySchema>;
 export type SummaryInput = { previousSummary: string; turns: ConversationTurn[] };
 export type SummaryOutput = { summary: MemorySummary; inputTokens?: number; outputTokens?: number; totalTokens?: number };

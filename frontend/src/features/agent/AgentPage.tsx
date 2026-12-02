@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import * as Popover from '@radix-ui/react-popover'
-import { History, Plus, X } from 'lucide-react'
+import { History, Plus, Trash2, X } from 'lucide-react'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 import { AgentConversation } from './AgentConversation'
@@ -20,6 +20,9 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
   const [showHistory, setShowHistory] = useState(false)
   const [locked, setLocked] = useState(false)
   const [fresh, setFresh] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState('')
   const list = useInfiniteQuery({
     queryKey: ['workspace', workspaceId, 'agent-conversations'],
     initialPageParam: 0,
@@ -39,18 +42,43 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
     if (locked) return
     if (id === conversationId) { setShowHistory(false); return }
     queryClient.removeQueries({ queryKey: ['workspace', workspaceId, 'agent-history', id], exact: true })
-    setConversationId(id); setFresh(isNew); setShowHistory(false)
+    setConversationId(id); setFresh(isNew); setShowHistory(false); setConfirmDeleteId(null); setDeleteError('')
     try { sessionStorage.setItem('teaching-workbench-agent-conversation:' + workspaceId, id) } catch { /* Current page remains usable. */ }
+  }
+  async function removeConversation(id: string) {
+    if (locked || deletingId) return
+    setDeletingId(id)
+    setDeleteError('')
+    try {
+      await agentApi.deleteConversation(workspaceId, id)
+      queryClient.removeQueries({ queryKey: ['workspace', workspaceId, 'agent-history', id], exact: true })
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'agent-conversations'] })
+      setConfirmDeleteId(null)
+      if (id === conversationId) {
+        const nextId = newIdempotencyKey()
+        setConversationId(nextId)
+        setFresh(true)
+        try {
+          sessionStorage.setItem('teaching-workbench-agent-conversation:' + workspaceId, nextId)
+          sessionStorage.removeItem('teaching-workbench-agent-draft:' + workspaceId + ':' + id)
+          sessionStorage.removeItem('teaching-workbench-agent-retry:' + workspaceId + ':' + id)
+        } catch { /* Current page remains usable. */ }
+      }
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : '删除失败，请稍后再试。')
+    } finally {
+      setDeletingId(null)
+    }
   }
   return <div className="agent-workspace">
     <header className="agent-chat-header">
       <div className="agent-chat-title">
-        <h1>教学小助手</h1>
-        <p>动动嘴就能排课、记课、算课酬</p>
+        <h1>问问小序</h1>
+        <p>说一句，理清排课与课酬</p>
       </div>
       <nav className="agent-conversation-toolbar" aria-label="对话管理">
         <button type="button" className="agent-chat-action" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}><Plus size={16} aria-hidden="true" /><span>新对话</span></button>
-        <Popover.Root open={showHistory} onOpenChange={(next) => { if (!locked) setShowHistory(next) }}>
+        <Popover.Root open={showHistory} onOpenChange={(next) => { if (!locked) { setShowHistory(next); if (!next) { setConfirmDeleteId(null); setDeleteError('') } } }}>
           <Popover.Trigger asChild>
             <button type="button" className="agent-chat-action" disabled={locked}><History size={16} aria-hidden="true" /><span>聊过</span></button>
           </Popover.Trigger>
@@ -60,12 +88,54 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
               <Popover.Close className="agent-popover-close" aria-label="关闭历史对话"><X size={16} aria-hidden="true" /></Popover.Close>
             </header>
             <div id="agent-history-list" className="agent-history-list">
+              {deleteError && <p role="alert" className="agent-history-error">{deleteError}</p>}
               {list.isPending && <p role="status">正在翻找之前的聊天…</p>}
               {list.isError && <p role="alert">历史记录暂时没拉下来。<button className="text-button" onClick={() => void list.refetch()}>再试一次</button></p>}
               {list.isSuccess && !list.data.pages[0].items.length && <p>还没聊过呢，发第一句话就会收进这里。</p>}
-              {list.data?.pages.flatMap(page => page.items).map(item => <button type="button" key={item.conversationId} aria-current={item.conversationId === conversationId ? 'true' : undefined} onClick={() => select(item.conversationId)}>
-                <span>{item.title}</span><small>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</small>
-              </button>)}
+              {list.data?.pages.flatMap(page => page.items).map(item => (
+                <div className="agent-history-row" key={item.conversationId}>
+                  <button
+                    type="button"
+                    className="agent-history-item"
+                    aria-current={item.conversationId === conversationId ? 'true' : undefined}
+                    onClick={() => select(item.conversationId)}
+                  >
+                    <span>{item.title}</span>
+                    <small>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</small>
+                  </button>
+                  {confirmDeleteId === item.conversationId ? (
+                    <div className="agent-history-confirm">
+                      <button
+                        type="button"
+                        className="agent-history-confirm-delete"
+                        disabled={deletingId === item.conversationId}
+                        onClick={() => void removeConversation(item.conversationId)}
+                      >
+                        {deletingId === item.conversationId ? '删除中' : '确认'}
+                      </button>
+                      <button
+                        type="button"
+                        className="agent-history-confirm-cancel"
+                        disabled={deletingId === item.conversationId}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="agent-history-delete"
+                      aria-label={`删除对话：${item.title}`}
+                      title="删除对话"
+                      disabled={Boolean(deletingId)}
+                      onClick={() => { setDeleteError(''); setConfirmDeleteId(item.conversationId) }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ))}
               {list.hasNextPage && <button className="text-button" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>看看更早的</button>}
             </div>
           </Popover.Content>

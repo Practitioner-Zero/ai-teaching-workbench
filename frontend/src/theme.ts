@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export type Theme = 'a' | 'b' | 'c'
+export type Theme = 'a' | 'b' | 'c' | 'd' | 'e'
 
 export const THEME_STORAGE_KEY = 'teacher-workbench.theme'
 
@@ -8,12 +8,14 @@ export const THEMES: ReadonlyArray<{ value: Theme; label: string; description: s
   { value: 'a', label: '冰川雾蓝', description: '清冷雾蓝 · 冰晶透景毛玻璃' },
   { value: 'b', label: '冷杉青岚', description: '峡湾青雾 · 薄荷冰透毛玻璃' },
   { value: 'c', label: '月影星灰', description: '冷调星蓝 · 银雾折射毛玻璃' },
+  { value: 'd', label: '晴野青禾', description: '阳光明朗 · 清新嫩绿透光毛玻璃' },
+  { value: 'e', label: '晴昼校园', description: '青春校园 · 课间暖阳林荫毛玻璃' },
 ]
 
 const listeners = new Set<() => void>()
 
 export function normalizeTheme(value: string | null | undefined): Theme {
-  return value === 'b' || value === 'c' ? value : 'a'
+  return value === 'b' || value === 'c' || value === 'd' || value === 'e' ? value : 'a'
 }
 
 export function readTheme(): Theme {

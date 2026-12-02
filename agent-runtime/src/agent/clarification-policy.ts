@@ -23,7 +23,9 @@ export function prepareClarification(question: z.infer<typeof clarificationInput
     const allowed = field.source === 'students'
       ? catalog.students.map((item) => ({ value: item.id, label: item.displayName + (item.disambiguationNote ? '（' + item.disambiguationNote + '）' : '') }))
       : field.source === 'subjects' ? catalog.subjects.map((item) => ({ value: item.id, label: item.name }))
-        : fixedChoices[field.source];
+        : field.source === 'lessonType' && catalog.students.length < 2
+          ? fixedChoices.lessonType.filter((item) => item.value !== 'GROUP')
+          : fixedChoices[field.source];
     if (field.options?.some((option) => !allowed.some((item) => item.value === option.value))) throw new Error('Choice outside allowed source');
     const requested = field.options?.length ? field.options : allowed;
     if (!requested.length) throw new Error('No active choices available');

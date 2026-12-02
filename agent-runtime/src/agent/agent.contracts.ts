@@ -159,6 +159,7 @@ export type AgentServiceOptions = {
   withRequestContext?: <T>(cookie: string | undefined, action: () => Promise<T>) => Promise<T>;
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
   readCreatedStudent?: (workspaceId: string, candidateId: string) => Promise<string | undefined>;
+  transcribeSpeech?: (audioBase64: string, language: string, signal?: AbortSignal) => Promise<{ text: string; durationSec: number; elapsedMs: number; model?: string }>;
   knowledgeStudio?: {
     inspect: (workspaceId: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeIndexStatus>;
     sync: (workspaceId: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeSyncResult>;

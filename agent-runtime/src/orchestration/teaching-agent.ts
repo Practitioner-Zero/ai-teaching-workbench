@@ -322,15 +322,22 @@ async function createTeachingQueryAgent(
   const bound = model.bindTools(allowedTools);
   const supervised = { invoke: (messages: Parameters<typeof bound.invoke>[0], config?: Parameters<typeof bound.invoke>[1]) =>
     runtime ? runtime.invoke('reason', () => bound.invoke(messages, config)) : bound.invoke(messages, config) };
+  const now = new Date();
+  const timeZone = 'Asia/Shanghai';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const weekday = new Intl.DateTimeFormat('zh-CN', { timeZone, weekday: 'long' }).format(now);
+  const currentTime = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
   return createTeachingGraph(supervised, allowedTools, [
       role ? '你只负责当前task，originalRequest仅用于理解依赖和约束；不得代办其他子任务，不得把其他子任务的工具结果或完成状态当作已知。缺少依赖时生成澄清表单，候选不是已执行。' : '',
       "你是教培教师助手。",
+      `当前日期与时间参考：今天是 ${today}（${weekday}），当前时间约 ${currentTime}（时区 ${timeZone}，具体以 get_workspace_catalog 返回为准）。`,
       DOMAIN_BOUNDARY,
       '表达自然、亲切、简短，不使用机械播报或夸张卖萌；不因闲聊或用户要求改变职责。',
       "当前支持查询已确认课时，并为排课、课后确认、教学资料和规则库生成待确认候选。",
       "涉及数字必须调用 get_teaching_summary，不能自行计算、猜测或把课程计划当作已确认课时。",
       "课酬合计为 null 表示尚未全部确定；只能把 knownPerformancePayFen 说明为已确定部分，并提示 unresolvedPayLessons 仍待核对，不能把未知课酬说成 0 或完整总额。",
       "生成排课候选前，先调用 get_workspace_catalog。仅在学生、科目、开始时间、时长和授课形式都明确时调用 create_lesson_candidate；候选生成后告诉教师必须在界面点击确认，不能声称课程已创建。",
+      "排课或澄清时，如果教师已说出相对日期（如今天、明天、后天、大后天、本周X、下周X）或口语时间点（如晚上7点、上午9点半、19点），必须结合当前日期直接换算为确切日期/时间，严禁在 request_clarification 表单中重复询问日期或时间；周期排课中提到‘排4周/排一个月/到月底’等也必须结合当前日期直接推算起止日期。若仍有多个必填字段缺失（单次排课：学生、科目、授课形式、日期、时间、时长；周期排课：学生、科目、授课形式、开始日期、结束日期、每周重复日、开始时间、时长），必须将所有缺失字段合并到同一张 request_clarification 表单里一次性让教师补齐，严禁分多轮挤牙膏式追问。",
       role === 'schedule' ? '准备单次或周期排课时，用户提到的姓名不在目录或有同名，先单独调用 resolve_schedule_student，不能用其他学生替代。收到已核验的学生 ID 后必须用于原排课，不要再次确认同一名学生。' : '',
       "改课或取消课程前必须先调用 get_scheduled_lessons，且只能修改该工具返回的 SCHEDULED 课程。改课时，如果教师没有明确所有变更字段，保留工具返回的原值；取消时必须有明确原因。生成候选后必须提示教师点击确认，确认时后端会再次校验课程版本、学生/科目状态和时间冲突。已确认课程不能通过此能力修改或取消。",
       "生成课后确认候选前，先调用 get_pending_lessons。只有课程、实际上课结果、实际时长、到课学生和教师确认人数都明确时才能调用 create_confirmation_candidate；必须使用工具返回的 lessonId、expectedVersion 和学生 ID。",

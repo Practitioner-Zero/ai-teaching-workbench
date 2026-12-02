@@ -175,6 +175,102 @@
     linear-gradient(180deg, rgba(20, 26, 44, .08) 0%, rgba(20, 26, 44, .02) 48%, rgba(16, 22, 38, .22) 100%);
 }
 
+:root[data-theme='d'],
+.app-shell.theme-d,
+.auth-page.theme-d,
+.auth-loading.theme-d {
+  --body-bg: #3f6f57;
+  --canvas: #4f8569;
+  --surface: #345f4a;
+  --surface-raised: #44755c;
+  --muted-surface: #2d5441;
+  --glass-ink: #fbfffc;
+  --glass-muted: rgba(238, 252, 244, .88);
+  --glass-subtle: rgba(224, 246, 234, .70);
+  --glass-deep: #173324;
+  --glass-pale: #eefaf2;
+  --glass-line: rgba(244, 255, 248, .40);
+  --glass-rule: rgba(244, 255, 248, .18);
+  --accent: #f4fff8;
+  --accent-soft: #ffffff;
+  --accent-ink: #193828;
+  --pill-accent: #7ce6a8;
+  --ice-accent: #82e8b0;
+  --ice-accent-deep: #4ec788;
+  --warning: #fef0b8;
+  --coral: #ffd0c4;
+  --blue: #d6f6e6;
+  --brass: #e4f2b8;
+  --brass-soft: #f5fce2;
+  --sage: #b6f5cf;
+  --rim-lit: rgba(246, 255, 248, .50);
+  --rim-mid: rgba(246, 255, 248, .26);
+  --rim-shade: rgba(246, 255, 248, .15);
+  --glass-sheen-top: rgba(246, 255, 248, .24);
+  --glass-sheen-mid: rgba(232, 252, 240, .10);
+  --glass-sheen-low: rgba(214, 244, 226, .13);
+  --glass-highlight: rgba(255, 255, 255, .42);
+  --glass-shadow-rgb: 14, 42, 28;
+  --glass-surface-rgb: 74, 128, 98;
+  --glass-capsule-rgb: 56, 102, 78;
+  --btn-top: #ffffff;
+  --nav-active-top: rgba(246, 255, 248, .38);
+  --nav-active-low: rgba(220, 248, 232, .20);
+  --toast-bg: #244a38;
+  --text-shadow-hero: rgba(14, 42, 28, .22);
+  --hero-numeral-grad: linear-gradient(168deg, #ffffff 12%, #e6fceb 60%, #c8f4d8 96%);
+  --scene-shade:
+    linear-gradient(180deg, rgba(16, 48, 32, .12) 0%, rgba(16, 48, 32, .05) 48%, rgba(12, 36, 24, .26) 100%);
+}
+
+:root[data-theme='e'],
+.app-shell.theme-e,
+.auth-page.theme-e,
+.auth-loading.theme-e {
+  --body-bg: #4d6e8c;
+  --canvas: #5c7f9e;
+  --surface: #405e78;
+  --surface-raised: #50728f;
+  --muted-surface: #365169;
+  --glass-ink: #fffdf9;
+  --glass-muted: rgba(252, 248, 240, .88);
+  --glass-subtle: rgba(244, 238, 228, .70);
+  --glass-deep: #1d2d3d;
+  --glass-pale: #faf6ee;
+  --glass-line: rgba(255, 252, 244, .42);
+  --glass-rule: rgba(255, 252, 244, .18);
+  --accent: #fffbf2;
+  --accent-soft: #ffffff;
+  --accent-ink: #223447;
+  --pill-accent: #ffd085;
+  --ice-accent: #ffcf86;
+  --ice-accent-deep: #e6a856;
+  --warning: #ffe7a8;
+  --coral: #ffcab8;
+  --blue: #dceeff;
+  --brass: #f5dfb0;
+  --brass-soft: #fdf4df;
+  --sage: #c9f0d8;
+  --rim-lit: rgba(255, 252, 244, .50);
+  --rim-mid: rgba(255, 252, 244, .26);
+  --rim-shade: rgba(255, 252, 244, .15);
+  --glass-sheen-top: rgba(255, 252, 244, .24);
+  --glass-sheen-mid: rgba(248, 244, 236, .10);
+  --glass-sheen-low: rgba(234, 240, 248, .13);
+  --glass-highlight: rgba(255, 255, 255, .42);
+  --glass-shadow-rgb: 22, 36, 52;
+  --glass-surface-rgb: 92, 118, 144;
+  --glass-capsule-rgb: 70, 94, 118;
+  --btn-top: #ffffff;
+  --nav-active-top: rgba(255, 252, 244, .38);
+  --nav-active-low: rgba(242, 236, 222, .20);
+  --toast-bg: #2f475e;
+  --text-shadow-hero: rgba(22, 36, 52, .22);
+  --hero-numeral-grad: linear-gradient(168deg, #ffffff 12%, #fff4e0 60%, #e0efff 96%);
+  --scene-shade:
+    linear-gradient(180deg, rgba(24, 42, 62, .14) 0%, rgba(24, 42, 62, .06) 48%, rgba(18, 30, 46, .28) 100%);
+}
+
 html,
 body {
   background: var(--body-bg);
@@ -394,6 +490,8 @@ body {
 .theme-swatch-a { background: linear-gradient(135deg, #4a6f94 0%, #72b2eb 54%, #a8f0e2 100%); }
 .theme-swatch-b { background: linear-gradient(135deg, #355e6c 0%, #5ec2c8 54%, #b4f7e4 100%); }
 .theme-swatch-c { background: linear-gradient(135deg, #47567c 0%, #7f9de6 54%, #c4dcff 100%); }
+.theme-swatch-d { background: linear-gradient(135deg, #2d7a52 0%, #6cd98c 54%, #e2fcb8 100%); }
+.theme-swatch-e { background: linear-gradient(135deg, #4a82b8 0%, #8ec7f0 52%, #ffe0a8 100%); }
 
 .app-shell > .screen {
   width: min(100%, 580px);
@@ -2341,6 +2439,7 @@ body {
 /* 对话气泡、角色微标、操作栏、多步进度、思考脉冲与中断重试栏 */
 .agent-turn {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .agent-turn-meta {
@@ -2363,6 +2462,9 @@ body {
   box-shadow: 0 0 8px var(--ice-accent);
 }
 .app-shell .agent-message.assistant {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   color: var(--text);
   padding: 13px 16px;
   background: var(--panel);
@@ -2371,6 +2473,41 @@ body {
   border-radius: 8px 22px 22px 22px;
   backdrop-filter: var(--glass-frost);
   box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.app-shell .agent-markdown {
+  grid-template-columns: minmax(0, 1fr);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.app-shell .agent-markdown.agent-typing > p:last-child::after,
+.app-shell .agent-markdown.agent-typing > ul:last-child > li:last-child::after,
+.app-shell .agent-markdown.agent-typing > ol:last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  border-radius: 2px;
+  background: var(--text);
+  animation: agent-typing-blink .9s steps(1) infinite;
+}
+.app-shell .agent-post-reveal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  animation: agent-reveal-in .28s cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes agent-reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 .app-shell .agent-message.user {
   width: fit-content;
@@ -3137,32 +3274,53 @@ body {
 }
 .ambient-photo-layer {
   position: absolute;
-  inset: -4% -6%;
-  width: 112%;
-  height: 108%;
+  inset: -2% -3%;
+  width: 106%;
+  height: 104%;
   object-fit: cover;
-  object-position: center 22%;
-  opacity: .50;
-  filter: blur(2.2px) saturate(1.06) brightness(.92);
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .94) 0%, rgba(0, 0, 0, .74) 56%, rgba(0, 0, 0, .38) 100%);
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .94) 0%, rgba(0, 0, 0, .74) 56%, rgba(0, 0, 0, .38) 100%);
+  object-position: center 24%;
+  opacity: .68;
+  filter: saturate(1.06) contrast(1.02) brightness(.84);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .96) 0%, rgba(0, 0, 0, .82) 58%, rgba(0, 0, 0, .54) 100%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .96) 0%, rgba(0, 0, 0, .82) 58%, rgba(0, 0, 0, .54) 100%);
 }
 .ambient-photo-accent {
   position: absolute;
-  right: -12%;
+  right: -10%;
   bottom: -6%;
-  width: 84%;
-  height: 54%;
+  width: 80%;
+  height: 50%;
   object-fit: cover;
-  opacity: .34;
-  filter: blur(3px) saturate(1.04) brightness(.94);
-  mask-image: radial-gradient(ellipse 84% 80% at 68% 68%, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .36) 58%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: radial-gradient(ellipse 84% 80% at 68% 68%, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .36) 58%, rgba(0, 0, 0, 0) 100%);
+  opacity: .12;
+  filter: saturate(1.04) brightness(.86);
+  mask-image: radial-gradient(ellipse 84% 80% at 68% 68%, rgba(0, 0, 0, .8) 0%, rgba(0, 0, 0, .2) 58%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 80% at 68% 68%, rgba(0, 0, 0, .8) 0%, rgba(0, 0, 0, .2) 58%, rgba(0, 0, 0, 0) 100%);
 }
 .ambient-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(22, 34, 48, .16) 0%, rgba(22, 34, 48, .10) 48%, rgba(16, 26, 38, .30) 100%);
+  background: linear-gradient(180deg, rgba(14, 24, 38, .26) 0%, rgba(14, 24, 38, .20) 48%, rgba(10, 18, 30, .42) 100%);
+}
+.ambient-backdrop.is-theme-b .ambient-scrim {
+  background: linear-gradient(180deg, rgba(12, 34, 32, .24) 0%, rgba(14, 38, 34, .18) 48%, rgba(10, 26, 26, .40) 100%);
+}
+.ambient-backdrop.is-theme-c .ambient-scrim {
+  background: linear-gradient(180deg, rgba(16, 20, 38, .28) 0%, rgba(18, 22, 42, .22) 48%, rgba(10, 13, 28, .46) 100%);
+}
+.ambient-backdrop.is-theme-c .ambient-photo-layer {
+  filter: saturate(.92) contrast(1.06) brightness(.86);
+}
+.ambient-backdrop.is-theme-d .ambient-scrim {
+  background: linear-gradient(180deg, rgba(16, 46, 30, .22) 0%, rgba(18, 52, 34, .16) 48%, rgba(12, 34, 22, .38) 100%);
+}
+.ambient-backdrop.is-theme-d .ambient-photo-layer {
+  filter: saturate(1.12) contrast(1.03) brightness(.88);
+}
+.ambient-backdrop.is-theme-e .ambient-scrim {
+  background: linear-gradient(180deg, rgba(20, 36, 54, .24) 0%, rgba(24, 40, 58, .18) 48%, rgba(14, 26, 40, .40) 100%);
+}
+.ambient-backdrop.is-theme-e .ambient-photo-layer {
+  filter: saturate(1.08) contrast(1.03) brightness(.86);
 }
 .ambient-line-art {
   position: absolute;

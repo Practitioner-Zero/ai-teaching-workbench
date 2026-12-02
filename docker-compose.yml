@@ -1,0 +1,148 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-teaching_workbench}
+      POSTGRES_USER: ${DB_USERNAME:-teaching_workbench}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-teaching_workbench_dev}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-teaching_workbench} -d ${DB_NAME:-teaching_workbench}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    profiles: ["with-ollama"]
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+
+  vector-store:
+    build:
+      context: ./vector-store
+    restart: unless-stopped
+    environment:
+      VECTOR_STORE_DIR: /data
+    volumes:
+      - vector_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:19530/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  reranker:
+    build:
+      context: ./reranker
+    restart: unless-stopped
+    profiles: ["full-rag"]
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18082/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  doc-parser:
+    build:
+      context: ./doc-parser
+    restart: unless-stopped
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      VLM_MODEL: ${VLM_MODEL:-qwen2.5vl:3b}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18083/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  llama-bm25:
+    build:
+      context: ./agent-runtime/scripts
+    restart: unless-stopped
+    environment:
+      LLAMA_ALLOW_DOCKER_NET: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18084/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 18080
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-teaching_workbench}
+      DB_USERNAME: ${DB_USERNAME:-teaching_workbench}
+      DB_PASSWORD: ${DB_PASSWORD:-teaching_workbench_dev}
+      TEACHING_AGENT_SERVICE_TOKEN: ${TEACHING_AGENT_SERVICE_TOKEN:?请在 .env.docker 中设置 64 位十六进制 TEACHING_AGENT_SERVICE_TOKEN}
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18080/actuator/health || curl -sf http://127.0.0.1:18080/api/auth/me -o /dev/null || [ $$? -eq 22 ]"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  agent-runtime:
+    build:
+      context: ./agent-runtime
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - vector-store
+      - doc-parser
+      - llama-bm25
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PORT: 18081
+      TEACHING_BACKEND_BASE_URL: http://backend:18080
+      TEACHING_AGENT_SERVICE_TOKEN: ${TEACHING_AGENT_SERVICE_TOKEN:?请在 .env.docker 中设置 64 位十六进制 TEACHING_AGENT_SERVICE_TOKEN}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?请在 .env.docker 中填写 DEEPSEEK_API_KEY}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3-cpu:latest}
+      OLLAMA_EMBEDDING_DIMENSIONS: ${OLLAMA_EMBEDDING_DIMENSIONS:-1024}
+      OLLAMA_EMBEDDING_TIMEOUT_MS: ${OLLAMA_EMBEDDING_TIMEOUT_MS:-120000}
+      KNOWLEDGE_RETRIEVAL_PROVIDER: ${KNOWLEDGE_RETRIEVAL_PROVIDER:-milvus}
+      MILVUS_BASE_URL: http://vector-store:19530
+      MILVUS_TIMEOUT_MS: ${MILVUS_TIMEOUT_MS:-8000}
+      KNOWLEDGE_MIN_SCORE: ${KNOWLEDGE_MIN_SCORE:-0.35}
+      LLAMA_RETRIEVAL_URL: http://llama-bm25:18084
+      DOC_PARSER_URL: http://doc-parser:18083
+      RERANK_URL: ${RERANK_URL:-}
+      RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+      RERANK_TIMEOUT_MS: ${RERANK_TIMEOUT_MS:-20000}
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - agent-runtime
+    ports:
+      - "${FRONTEND_PORT:-4173}:80"
+
+volumes:
+  pg_data:
+  ollama_data:
+  vector_data:
+  hf_cache:

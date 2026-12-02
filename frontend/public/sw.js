@@ -1,4 +1,4 @@
-const CACHE_NAME = 'teacher-workbench-shell-v1'
+const CACHE_NAME = 'teacher-workbench-shell-v2'
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/app-icon.svg']
 
 self.addEventListener('install', (event) => {
@@ -28,13 +28,15 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
-      const networkResponse = fetch(event.request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone()
-          void caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy))
-        }
-        return response
-      })
+      const networkResponse = fetch(event.request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone()
+            void caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy))
+          }
+          return response
+        })
+        .catch(() => cached || Response.error())
       return cached || networkResponse
     }),
   )

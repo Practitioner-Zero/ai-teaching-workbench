@@ -7,11 +7,17 @@ export function usageSource(value: unknown): unknown {
   return value && typeof value === 'object' ? usageSources.get(value) ?? value : value;
 }
 
-export function structuredModel<T extends z.ZodType>(model: ChatOpenAI, schema: T, name: string) {
+export function structuredModel<T extends z.ZodType, R = z.infer<T>>(
+  model: ChatOpenAI,
+  schema: T,
+  name: string,
+  transform?: (value: z.infer<T>) => R,
+) {
   return model.withStructuredOutput(schema, { name, method: 'functionCalling', includeRaw: true }).pipe(result => {
     // includeRaw intentionally catches parser failures; restore fail-closed semantics.
     const parsed = schema.parse(result.parsed);
-    if (parsed && typeof parsed === 'object') usageSources.set(parsed, result.raw);
-    return parsed as z.infer<T>;
+    const output = transform ? transform(parsed) : (parsed as unknown as R);
+    if (output && typeof output === 'object') usageSources.set(output, result.raw);
+    return output;
   });
 }

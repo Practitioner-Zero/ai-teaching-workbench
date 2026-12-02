@@ -36,6 +36,13 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
   const [recordHint, setRecordHint] = useState('')
   const [confirmingLesson, setConfirmingLesson] = useState<LessonView>()
   const [detailLesson, setDetailLesson] = useState<LessonView>()
+  const onboardingStorageKey = 'kejian.onboardingGuide:' + workspaceId
+  const [guideDismissed, setGuideDismissed] = useState(() => {
+    try { return localStorage.getItem(onboardingStorageKey) === 'dismissed' } catch { return false }
+  })
+  const [guideExplicitlyActive] = useState(() => {
+    try { return localStorage.getItem(onboardingStorageKey) === 'active' } catch { return false }
+  })
   const bootstrapQuery = useQuery({ queryKey: queryKeys.bootstrap(workspaceId), queryFn: () => workspaceApi.getBootstrap(workspaceId) })
   const date = bootstrapQuery.data ? dateKeyInTimeZone(new Date(now), bootstrapQuery.data.workspace.timezone) : undefined
   const dashboardQuery = useQuery({
@@ -77,6 +84,17 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
     setCreateDate(targetDate)
     setCreateTemplate(templateLesson)
     setCreateOpen(true)
+  }
+
+  const hasConfiguredSalary = (bootstrapQuery.data.compensationRule?.monthlyBaseSalaryFen ?? 0) > 0
+    || (bootstrapQuery.data.compensationRule?.oneToOneHourlyRateFen ?? 0) > 0
+    || (bootstrapQuery.data.compensationRule?.monthlyObligationMinutes ?? 0) > 0
+  const hasRealStudents = bootstrapQuery.data.students.some((student) => student.status === 'ACTIVE' && student.displayName !== '示例学生')
+  const hasAnyLesson = dashboard.todaySummary.plannedLessonCount > 0 || followUpLessons.length > 0 || (month.obligationMinutes + month.performanceMinutes) > 0
+  const showOnboardingGuide = !guideDismissed && (guideExplicitlyActive || !hasConfiguredSalary)
+  function dismissOnboardingGuide() {
+    setGuideDismissed(true)
+    try { localStorage.setItem(onboardingStorageKey, 'dismissed') } catch { /* ignore */ }
   }
 
   const weekdayCodes = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const
@@ -133,10 +151,50 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
           <div className="today-foot-capsules">
             <Link className="hero-capsule-chip is-active" to="/calendar?view=day">日课表</Link>
             <Link className="hero-capsule-chip" to="/statistics">月账单</Link>
-            <Link className="hero-capsule-chip" to="/agent">小助手</Link>
+            <Link className="hero-capsule-chip" to="/agent">小序</Link>
           </div>
         </div>
       </header>
+
+      {showOnboardingGuide && (
+        <section className="onboarding-guide-card" aria-label="新手上手引导">
+          <div className="onboarding-guide-head">
+            <div>
+              <span>QUICK START</span>
+              <h2>三步开启你的个人课表</h2>
+            </div>
+            <button type="button" className="onboarding-guide-dismiss" onClick={dismissOnboardingGuide}>
+              收起引导
+            </button>
+          </div>
+          <div className="onboarding-guide-steps">
+            <Link className={`onboarding-step${hasConfiguredSalary ? ' is-done' : ''}`} to="/settings/compensation-rules">
+              <i className="onboarding-step-badge">{hasConfiguredSalary ? <Check size={13} /> : '1'}</i>
+              <div>
+                <b>配置底薪与课酬规则</b>
+                <small>{hasConfiguredSalary ? '已配置，可随时按月升级版本' : '填好底薪、义务课时与一对一/班课费率，自动算月薪'}</small>
+              </div>
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+            <Link className={`onboarding-step${hasRealStudents ? ' is-done' : ''}`} to="/settings/catalog">
+              <i className="onboarding-step-badge">{hasRealStudents ? <Check size={13} /> : '2'}</i>
+              <div>
+                <b>录入常用学生与科目</b>
+                <small>{hasRealStudents ? '已有学生名单，排课可直接点选' : '先把常带的学生和科目加上，后续排课更快'}</small>
+              </div>
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+            <Link className={`onboarding-step${hasAnyLesson ? ' is-done' : ''}`} to="/agent">
+              <i className="onboarding-step-badge">{hasAnyLesson ? <Check size={13} /> : '3'}</i>
+              <div>
+                <b>和「小序」说一句试试排课</b>
+                <small>{hasAnyLesson ? '已完成首节排课，继续用语音或文字记课吧' : '支持语音和文字，也能直接打开周期排课表一键排齐'}</small>
+              </div>
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+        </section>
+      )}
 
       <section className="daily-actions-panel" aria-label="日常操作">
         <div className="daily-actions-head">

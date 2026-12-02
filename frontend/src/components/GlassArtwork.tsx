@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { useTheme, type Theme } from '../theme'
 
 /**
  * 1:1 对标三张参照图的真实摄影镂空、镜面反射倒影与半透明背景插画组件集：
@@ -20,20 +21,114 @@ export type PhotoAssetKey =
   | 'glass-building'
   | 'white-studio'
   | 'misty-sky'
+  | 'fjord-fir'
+  | 'moonlit-ridge'
+  | 'glacier-peak'
+  | 'glacier-mist'
+  | 'ice-horizon'
+  | 'emerald-valley'
+  | 'pine-mist'
+  | 'silver-moon-lake'
+  | 'starry-slate'
+  | 'dusk-clouds'
+  | 'moonlit-arch'
+  | 'sunlit-meadow'
+  | 'morning-leaves'
+  | 'spring-tea-field'
+  | 'campus-corridor'
+  | 'campus-track'
+  | 'campus-library'
+  | 'campus-classroom'
+  | 'campus-path'
 
-const SECTION_BACKDROP_PAIR: Record<string, { primary: PhotoAssetKey; accent: PhotoAssetKey }> = {
-  entry: { primary: 'misty-sky', accent: 'alpine-lake' },
-  today: { primary: 'sky-trees', accent: 'campus-lawn' },
-  calendar: { primary: 'campus-lawn', accent: 'alpine-lake' },
-  statistics: { primary: 'glass-building', accent: 'mint-water' },
-  agent: { primary: 'alpine-lake', accent: 'cool-forest' },
-  settings: { primary: 'white-studio', accent: 'sky-trees' },
+const THEME_BACKDROP_MAP: Record<Theme, Record<string, { primary: PhotoAssetKey; accent: PhotoAssetKey }>> = {
+  // 冰川雾蓝：冰湖 / 雾蓝天际 / 冰透玻璃 / 冰川雪峰 / 冰原海平线
+  a: {
+    entry: { primary: 'glacier-peak', accent: 'alpine-lake' },
+    today: { primary: 'alpine-lake', accent: 'misty-sky' },
+    calendar: { primary: 'misty-sky', accent: 'glacier-peak' },
+    statistics: { primary: 'glacier-mist', accent: 'ice-horizon' },
+    agent: { primary: 'glacier-peak', accent: 'alpine-lake' },
+    settings: { primary: 'ice-horizon', accent: 'glass-building' },
+  },
+  // 冷杉青岚：青雾冷杉山 / 深绿林海 / 峡湾青水 / 青岚山谷 / 晨雾松林
+  b: {
+    entry: { primary: 'fjord-fir', accent: 'mint-water' },
+    today: { primary: 'fjord-fir', accent: 'cool-forest' },
+    calendar: { primary: 'cool-forest', accent: 'fjord-fir' },
+    statistics: { primary: 'mint-water', accent: 'emerald-valley' },
+    agent: { primary: 'emerald-valley', accent: 'pine-mist' },
+    settings: { primary: 'pine-mist', accent: 'mint-water' },
+  },
+  // 月影星灰：月影山脊 / 银月夜湖 / 星河远山 / 暮色银云 / 暮光玻璃馆
+  c: {
+    entry: { primary: 'moonlit-ridge', accent: 'starry-slate' },
+    today: { primary: 'moonlit-ridge', accent: 'silver-moon-lake' },
+    calendar: { primary: 'silver-moon-lake', accent: 'moonlit-ridge' },
+    statistics: { primary: 'starry-slate', accent: 'moonlit-arch' },
+    agent: { primary: 'dusk-clouds', accent: 'moonlit-ridge' },
+    settings: { primary: 'moonlit-arch', accent: 'starry-slate' },
+  },
+  // 晴野青禾：晴空绿荫 / 阳光草坪 / 晴野绿坡 / 晨光透叶 / 春日茶山
+  d: {
+    entry: { primary: 'sunlit-meadow', accent: 'sky-trees' },
+    today: { primary: 'sky-trees', accent: 'morning-leaves' },
+    calendar: { primary: 'campus-lawn', accent: 'sunlit-meadow' },
+    statistics: { primary: 'sunlit-meadow', accent: 'spring-tea-field' },
+    agent: { primary: 'morning-leaves', accent: 'sky-trees' },
+    settings: { primary: 'spring-tea-field', accent: 'campus-lawn' },
+  },
+  // 晴昼校园：学院晴廊 / 阳光操场跑道 / 静谧阅览 / 窗光教室 / 校园林荫道
+  e: {
+    entry: { primary: 'campus-corridor', accent: 'campus-path' },
+    today: { primary: 'campus-corridor', accent: 'campus-path' },
+    calendar: { primary: 'campus-track', accent: 'campus-corridor' },
+    statistics: { primary: 'campus-library', accent: 'campus-classroom' },
+    agent: { primary: 'campus-classroom', accent: 'campus-corridor' },
+    settings: { primary: 'campus-path', accent: 'campus-library' },
+  },
+}
+
+export function resolveThemePhoto(photo: PhotoAssetKey, theme: Theme): PhotoAssetKey {
+  if (theme === 'a') {
+    if (photo === 'campus-lawn') return 'glacier-peak'
+    if (photo === 'cool-forest') return 'ice-horizon'
+    if (photo === 'sky-trees') return 'alpine-lake'
+  }
+  if (theme === 'b') {
+    if (photo === 'alpine-lake' || photo === 'misty-sky') return 'fjord-fir'
+    if (photo === 'sky-trees') return 'cool-forest'
+    if (photo === 'campus-lawn') return 'emerald-valley'
+    if (photo === 'glass-building' || photo === 'white-studio') return 'mint-water'
+  }
+  if (theme === 'c') {
+    if (photo === 'alpine-lake' || photo === 'sky-trees') return 'moonlit-ridge'
+    if (photo === 'campus-lawn') return 'silver-moon-lake'
+    if (photo === 'cool-forest') return 'dusk-clouds'
+    if (photo === 'glass-building' || photo === 'mint-water') return 'starry-slate'
+    if (photo === 'white-studio') return 'moonlit-arch'
+  }
+  if (theme === 'd') {
+    if (photo === 'alpine-lake' || photo === 'misty-sky') return 'sunlit-meadow'
+    if (photo === 'glass-building' || photo === 'mint-water') return 'spring-tea-field'
+    if (photo === 'cool-forest' || photo === 'white-studio') return 'morning-leaves'
+  }
+  if (theme === 'e') {
+    if (photo === 'alpine-lake' || photo === 'misty-sky') return 'campus-track'
+    if (photo === 'sky-trees') return 'campus-corridor'
+    if (photo === 'campus-lawn') return 'campus-path'
+    if (photo === 'glass-building' || photo === 'mint-water') return 'campus-library'
+    if (photo === 'cool-forest' || photo === 'white-studio') return 'campus-classroom'
+  }
+  return photo
 }
 
 export function AmbientBackdrop({ section }: { section: string }) {
-  const pair = SECTION_BACKDROP_PAIR[section] ?? SECTION_BACKDROP_PAIR.entry
+  const [theme] = useTheme()
+  const sectionMap = THEME_BACKDROP_MAP[theme] ?? THEME_BACKDROP_MAP.a
+  const pair = sectionMap[section] ?? sectionMap.entry
   return (
-    <div className={`ambient-backdrop is-${section}`} aria-hidden="true">
+    <div className={`ambient-backdrop is-${section} is-theme-${theme}`} aria-hidden="true">
       {/* 主半透明实景摄影插画层：保留清晰可辨的自然云层、林冠、湖泊与建筑幕墙光影 */}
       <img
         className="ambient-photo-layer"
@@ -91,6 +186,9 @@ export function PhotoKnockoutHero({
   compact?: boolean
   reflect?: boolean
 }) {
+  const [theme] = useTheme()
+  const resolvedTop = resolveThemePhoto(topPhoto, theme)
+  const resolvedBottom = resolveThemePhoto(bottomPhoto, theme)
   const uid = useId().replace(/:/g, '')
   const topClip = `knockout-top-${uid}`
   const bottomClip = `knockout-bottom-${uid}`
@@ -138,7 +236,7 @@ export function PhotoKnockoutHero({
       {!isReflection && (
         <g clipPath={`url(#${topClip})`}>
           <image
-            href={`/assets/photos/${topPhoto}.webp`}
+            href={`/assets/photos/${resolvedTop}.webp`}
             x="0"
             y="0"
             width={viewW}
@@ -150,7 +248,7 @@ export function PhotoKnockoutHero({
 
       <g clipPath={`url(#${isReflection ? `${bottomClip}-r` : bottomClip})`}>
         <image
-          href={`/assets/photos/${bottomPhoto}.webp`}
+          href={`/assets/photos/${resolvedBottom}.webp`}
           x="0"
           y={compact ? 72 : 96}
           width={viewW}
@@ -187,14 +285,16 @@ export function MirrorPhotoShowcase({
   meta: string
   trailing?: ReactNode
 }) {
+  const [theme] = useTheme()
+  const resolvedPhoto = resolveThemePhoto(photo, theme)
   return (
     <section className="mirror-showcase-card" aria-label={title}>
       <div className="mirror-showcase-thumb-wrap" aria-hidden="true">
         <div className="mirror-photo-frame">
-          <img src={`/assets/photos/${photo}.webp`} alt="" loading="eager" />
+          <img src={`/assets/photos/${resolvedPhoto}.webp`} alt="" loading="eager" />
         </div>
         <div className="mirror-photo-reflection">
-          <img src={`/assets/photos/${photo}.webp`} alt="" loading="lazy" />
+          <img src={`/assets/photos/${resolvedPhoto}.webp`} alt="" loading="lazy" />
         </div>
       </div>
       <div className="mirror-showcase-copy">

@@ -25,7 +25,7 @@ export const graphCheckpointSchema = z.object({
     tool_call_id: z.string().optional(), additional_kwargs: z.record(z.string(), z.unknown()).optional(),
     response_metadata: z.record(z.string(), z.unknown()).optional(), id: z.string().optional(),
   }).passthrough() })),
-  rounds: z.number().int().min(0).max(10), calls: z.number().int().min(0).max(40),
+  rounds: z.number().int().min(0).max(16), calls: z.number().int().min(0).max(40),
   tokens: z.number().int().nonnegative().optional(),
   receipts: z.record(z.string(), receiptSchema), pending: z.string().optional(),
   resolvedStudentIds: z.array(z.string().uuid()).max(40).optional(),
@@ -67,13 +67,13 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
     } }))), rounds: restored.rounds, calls: restored.calls, tokens: restored.tokens ?? 0, receipts: restored.receipts } : {})
     .addNode('reason', async (state, config) => {
       config.signal?.throwIfAborted();
-      if (state.rounds >= 10) throw Object.assign(new Error('Agent iteration budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
-      if (state.tokens >= 120_000) throw Object.assign(new Error('Model token budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
+      if (state.rounds >= 16) throw Object.assign(new Error('Agent iteration budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
+      if (state.tokens >= 240_000) throw Object.assign(new Error('Model token budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
       const input = await prepareModelContext(prompt, state.messages);
       config.signal?.throwIfAborted();
       const response = await model.invoke(input, config);
       const tokens = state.tokens + (modelUsage(response).totalTokens ?? 0);
-      if (tokens >= 120_000) {
+      if (tokens >= 240_000) {
         // Persist the consumed budget before stopping; recovery must not reset it.
         await save({ ...state, tokens, rounds: state.rounds + 1 }, 'reason');
         throw Object.assign(new Error('Model token budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
@@ -102,7 +102,11 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
           try {
             const selected = directory.get(call.name);
             if (!selected) throw Object.assign(new Error('Unknown capability'), { status: 400 });
-            if (last.tool_calls?.some(item => item.name === resolveStudentTool) && last.tool_calls.length !== 1)
+            const resolveCalls = last.tool_calls?.filter(item => item.name === resolveStudentTool) ?? [];
+            const hasConflictingWithResolve = resolveCalls.length > 0 && (
+              resolveCalls.length > 1 || last.tool_calls!.some(item => item.name !== resolveStudentTool && item.name !== 'get_workspace_catalog')
+            );
+            if (hasConflictingWithResolve)
               throw Object.assign(new Error('Resolve one student before further tools'), { status: 422 });
             const result = await selected.invoke(call.args, config);
             receipt = { content: typeof result === 'string' ? result : JSON.stringify(result), failed: false };
@@ -117,7 +121,9 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
             const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
             receipt = { content: JSON.stringify({ kind: 'TOOL_FAILURE', tool: call.name, message: businessFailureMessage(status, code), completed: false }), failed: true };
           }
-          receipts[key] = receipt;
+          if (!receipt.failed) {
+            receipts[key] = receipt;
+          }
           await save({ ...state, calls, receipts }, 'tools');
         }
         messages.push(new ToolMessage({ content: receipt.content, tool_call_id: call.id, name: call.name, status: receipt.failed ? 'error' : 'success' }));

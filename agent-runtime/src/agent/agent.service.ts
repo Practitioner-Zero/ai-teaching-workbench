@@ -389,12 +389,16 @@ export class AgentService implements OnModuleDestroy {
       const uncertain = coordinationLost || checkpointFailed || finalizing || getErrorCode(error) === 'AGENT_TOOL_OUTCOME_UNKNOWN';
       if (claim?.claimed && !uncertain) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, cancelled ? 'CANCELLED' : 'FAILED')).catch(() => undefined);
       const timedOut = !cancelled && isTimeoutError(error);
+      const zodIssues = error instanceof z.ZodError
+        ? error.issues.slice(0, 5).map(issue => `${issue.path.join('.') || '<root>'}:${issue.code}`).join(', ')
+        : undefined;
       this.logEvent("agent_error", {
         traceId,
         workspaceId: parsed.data.workspaceId,
         errorName: error instanceof Error ? error.name : "UnknownError",
         errorCode: getErrorCode(error),
         httpStatus: getHttpStatus(error),
+        ...(zodIssues ? { zodIssues } : {}),
       });
       this.logEvent("agent_request", { traceId, workspaceId: parsed.data.workspaceId, requestId: parsed.data.requestId, status: timedOut ? "TIMEOUT" : "FAILED", durationMs: Date.now() - startedAt });
       const status = getHttpStatus(error);
@@ -459,6 +463,43 @@ export class AgentService implements OnModuleDestroy {
         body: {
           code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'DOC_PARSE_FAILED',
           message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : status === 413 ? '文件超过 15MB 限制，请压缩后再传。' : '文档解析或图片识别没成功，请检查文件是否损坏或加密。',
+          traceId,
+        },
+      };
+    }
+  }
+
+  async handleSpeechTranscribe(body: unknown, headers: { requestedWith?: string; cookie?: string }) {
+    const traceId = crypto.randomUUID();
+    if (headers.requestedWith !== 'XMLHttpRequest') {
+      return { status: 403, body: { code: 'CSRF_REJECTED', message: '请求来源校验失败。', traceId } };
+    }
+    const parsed = z.object({
+      workspaceId: z.string().uuid(),
+      audioBase64: z.string().min(16).max(14_000_000),
+      language: z.string().min(2).max(10).default('zh'),
+    }).strict().safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { code: 'INVALID_SPEECH_REQUEST', message: '语音数据格式无效，请重新录音。', traceId } };
+    }
+    if (!this.options.transcribeSpeech) {
+      return { status: 503, body: { code: 'SPEECH_UNAVAILABLE', message: '本地语音转文字服务暂未启用。', traceId } };
+    }
+    const signal = AbortSignal.timeout(90_000);
+    const inContext = this.options.withRequestContext ?? (async <R>(_cookie: string | undefined, fn: () => Promise<R>) => fn());
+    try {
+      const data = await inContext(headers.cookie, async () => {
+        await this.options.authorizeWorkspace?.(parsed.data.workspaceId);
+        return this.options.transcribeSpeech!(parsed.data.audioBase64, parsed.data.language, signal);
+      });
+      return { status: 200, body: data };
+    } catch (error) {
+      const status = getHttpStatus(error);
+      return {
+        status: status === 401 || status === 403 ? status : 502,
+        body: {
+          code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'SPEECH_TRANSCRIBE_FAILED',
+          message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : '本地语音转文字失败，请稍后重试。',
           traceId,
         },
       };

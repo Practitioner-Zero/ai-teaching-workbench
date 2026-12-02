@@ -12,7 +12,7 @@ import { isCalendarDate } from '../../lib/navigationDate'
 
 const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
 
-interface RecurringForm {
+export interface RecurringForm {
   lessonType: LessonType
   subjectId: string
   participantIds: string[]
@@ -23,9 +23,25 @@ interface RecurringForm {
   weekdays: number[]
 }
 
-export function RecurringLessonSheet({ open, workspaceId, date, bootstrap, onClose, onCreated }: { open: boolean; workspaceId: string; date: string; bootstrap: BootstrapView; onClose: () => void; onCreated: (result: RecurringScheduleResponse) => void }) {
+export function RecurringLessonSheet({
+  open,
+  workspaceId,
+  date,
+  bootstrap,
+  initialDraft,
+  onClose,
+  onCreated,
+}: {
+  open: boolean
+  workspaceId: string
+  date: string
+  bootstrap: BootstrapView
+  initialDraft?: Partial<RecurringForm>
+  onClose: () => void
+  onCreated: (result: RecurringScheduleResponse) => void
+}) {
   const queryClient = useQueryClient()
-  const [form, setForm] = useState<RecurringForm>(() => defaultForm(date))
+  const [form, setForm] = useState<RecurringForm>(() => ({ ...defaultForm(date), ...initialDraft }))
   const [selectedLessonGroupId, setSelectedLessonGroupId] = useState('')
   const [preview, setPreview] = useState<RecurringSchedulePreview>()
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -33,8 +49,8 @@ export function RecurringLessonSheet({ open, workspaceId, date, bootstrap, onClo
   const keyRef = useRef(newIdempotencyKey())
   useEffect(() => {
     if (!open) return
-    setForm(defaultForm(date)); setSelectedLessonGroupId(''); setPreview(undefined); setErrors({}); setSubmitError(undefined); keyRef.current = newIdempotencyKey()
-  }, [date, open])
+    setForm({ ...defaultForm(date), ...initialDraft }); setSelectedLessonGroupId(''); setPreview(undefined); setErrors({}); setSubmitError(undefined); keyRef.current = newIdempotencyKey()
+  }, [date, initialDraft, open])
   const activeStudents = useMemo(() => bootstrap.students.filter((student) => student.status === 'ACTIVE'), [bootstrap.students])
   const activeSubjects = useMemo(() => bootstrap.subjects.filter((subject) => subject.status === 'ACTIVE'), [bootstrap.subjects])
   const lessonGroupsQuery = useQuery({ queryKey: queryKeys.lessonGroups(workspaceId), queryFn: () => lessonGroupApi.list(workspaceId), enabled: open })

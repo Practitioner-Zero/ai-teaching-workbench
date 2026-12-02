@@ -24,7 +24,7 @@ export function BottomSheet({ open, title, description, children, footer, onClos
   }, [onClose, open])
 
   return (
-    <Drawer.Root open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose() }}>
+    <Drawer.Root open={open} repositionInputs={false} onOpenChange={(nextOpen) => { if (!nextOpen) onClose() }}>
       <Drawer.Portal container={portalContainer}>
         <Drawer.Overlay className="sheet-backdrop" />
         <Drawer.Content className="bottom-sheet" aria-describedby={description ? undefined : 'sheet-description-fallback'}>

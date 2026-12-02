@@ -46,7 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider key={me.user.id} value={{ me, loading: false, login: (v) => complete(() => authApi.login(v)), register: (v) => complete(() => authApi.register(v)), refreshMe, logout }}>{children}</AuthContext.Provider>
 }
 
-function LoginPage({ theme, onLogin, onRegister, error }: { theme: 'a' | 'b' | 'c'; onLogin: (v: AuthCredentials) => Promise<void>; onRegister: (v: AuthCredentials) => Promise<void>; error?: unknown }) {
+function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../theme').Theme; onLogin: (v: AuthCredentials) => Promise<void>; onRegister: (v: AuthCredentials) => Promise<void>; error?: unknown }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')

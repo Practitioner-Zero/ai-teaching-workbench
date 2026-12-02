@@ -39,6 +39,9 @@ public interface AgentRunMapper {
     int deleteFrom(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId,
                    @Param("createdAt") OffsetDateTime createdAt, @Param("requestId") UUID requestId);
 
+    @Delete("DELETE FROM agent_run WHERE workspace_id = #{workspaceId} AND conversation_id = #{conversationId}")
+    int deleteConversation(@Param("workspaceId") UUID workspaceId, @Param("conversationId") UUID conversationId);
+
     record ConversationRow(UUID conversationId, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
 
     @Insert("INSERT INTO agent_run (workspace_id, request_id, conversation_id, fingerprint, input_json, owner_token, state, lease_until) VALUES (#{workspaceId}, #{requestId}, #{conversationId}, #{fingerprint}, #{inputJson}, #{ownerToken}, 'RUNNING', #{leaseUntil})")

@@ -16,17 +16,19 @@ export function formatAgentAnswer(answer: string) {
     const line = lines[index]
     if (!line.trim()) { index++; continue }
     if (line.includes('|') && lines[index + 1] && cells(lines[index + 1]).every((cell) => /^:?-{3,}:?$/.test(cell))) {
+      const start = index
       const headings = cells(line)
       const rows = []
       index += 2
       while (index < lines.length && lines[index].includes('|') && lines[index].trim()) rows.push(cells(lines[index++]))
-      blocks.push(<div className="agent-table-scroll" key={index} role="region" aria-label="回复表格，可左右滚动" tabIndex={0}><table><thead><tr>{headings.map((cell, col) => <th key={col}>{inline(cell)}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headings.map((_, col) => <td key={col}>{inline(row[col] ?? '')}</td>)}</tr>)}</tbody></table></div>)
+      blocks.push(<div className="agent-table-scroll" key={start} role="region" aria-label="回复表格，可左右滚动" tabIndex={0}><table><thead><tr>{headings.map((cell, col) => <th key={col}>{inline(cell)}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headings.map((_, col) => <td key={col}>{inline(row[col] ?? '')}</td>)}</tr>)}</tbody></table></div>)
     } else if (/^\s*(?:[-*+] |\d+\. )/.test(line)) {
+      const start = index
       const ordered = /^\s*\d+\. /.test(line)
       const items = []
       const pattern = ordered ? /^\s*\d+\. / : /^\s*[-*+] /
       while (index < lines.length && pattern.test(lines[index])) items.push(<li key={index}>{inline(lines[index++].replace(pattern, ''))}</li>)
-      blocks.push(ordered ? <ol key={index}>{items}</ol> : <ul key={index}>{items}</ul>)
+      blocks.push(ordered ? <ol key={start}>{items}</ol> : <ul key={start}>{items}</ul>)
     } else {
       blocks.push(<p key={index}>{inline(line.replace(/^#{1,6}\s+/, ''))}</p>)
       index++
