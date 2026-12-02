@@ -138,4 +138,11 @@ export class AgentController {
     const result = await this.agentService.handleKnowledgeParseFile(body, { requestedWith, cookie });
     return response.code(result.status).send(result.body);
   }
+
+  @Post('api/agent/speech/transcribe')
+  async speechTranscribe(@Body() body: unknown, @Headers('x-requested-with') requestedWith: string | undefined,
+                         @Headers('cookie') cookie: string | undefined, @Res() response: any) {
+    const result = await this.agentService.handleSpeechTranscribe(body, { requestedWith, cookie });
+    return response.code(result.status).send(result.body);
+  }
 }

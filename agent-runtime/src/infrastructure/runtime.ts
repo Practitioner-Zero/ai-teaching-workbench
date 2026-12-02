@@ -1,11 +1,12 @@
 import { coordinateTeaching, coordinatorResults, graphMessages, type CoordinatorCheckpoint, type WorkerRole } from '../orchestration/teaching-coordinator.js';
 import { buildScheduleClarification } from '../agent/schedule-clarification.js';
+import { tryDeterministicScheduleFastPath } from '../agent/schedule-fast-path.js';
 import { prepareClarification } from '../agent/clarification-policy.js';
 import { DOMAIN_ROUTE_PROMPT, DOMAIN_REVIEW_PROMPT, domainRouteSchema, runScopedTeachingRequest } from '../domain/domain-policy.js';
 import { createDomainGuard } from '../models/domain-model.js';
 import { createModelRuntime, modelUsage } from '../models/model-runtime.js';
 import { structuredModel } from '../models/structured-output.js';
-import { compactConversationMemory, memorySummarySchema, MEMORY_SUMMARY_PROMPT } from '../context/memory-compaction.js';
+import { compactConversationMemory, memorySummaryRawSchema, normalizeMemorySummary, MEMORY_SUMMARY_PROMPT } from '../context/memory-compaction.js';
 import { candidateKey, extractToolResults } from '../orchestration/tool-results.js';
 import { createHttpRunStore } from './run-store.js';
 import { connectRedisControl } from './redis-control.js';
@@ -102,6 +103,21 @@ const serviceOptions: AgentServiceOptions = {
   },
   memoryStore: createAgentMemoryStore(backendRequest),
   runStore: createHttpRunStore(backendRequest, configuration.serviceToken),
+  transcribeSpeech: async (audioBase64, language, signal) => {
+    const parserUrl = (env.DOC_PARSER_URL ?? 'http://127.0.0.1:18083').replace(/\/+$/, '');
+    const res = await fetch(`${parserUrl}/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64, language }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      const detail = typeof (errBody as { detail?: unknown }).detail === 'string' ? (errBody as { detail: string }).detail : 'ASR_FAILED';
+      throw Object.assign(new Error(detail), { status: res.status, code: detail });
+    }
+    return res.json() as Promise<{ text: string; durationSec: number; elapsedMs: number; model?: string }>;
+  },
   readCreatedStudent: async (workspaceId, candidateId) => {
     const receipt = z.object({ id: z.string().uuid(), kind: z.literal('CATALOG'),
       status: z.enum(['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED']), createdStudentId: z.string().uuid().nullish(),
@@ -116,7 +132,7 @@ const serviceOptions: AgentServiceOptions = {
     const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId,
       model: configuration.model, signal, log: logEvent, persistence: control.budgetPersistence });
     return compactConversationMemory(memory, turns, async source => {
-      const summary = await runtime.invoke('summary', () => structuredModel(createModel('guard'), memorySummarySchema, 'teaching_memory_summary').invoke([
+      const summary = await runtime.invoke('summary', () => structuredModel(createModel('guard'), memorySummaryRawSchema, 'teaching_memory_summary', normalizeMemorySummary).invoke([
         { role: 'system', content: MEMORY_SUMMARY_PROMPT }, { role: 'user', content: JSON.stringify(source) },
       ], { signal }));
       return { summary, ...modelUsage(summary) };
@@ -125,6 +141,21 @@ const serviceOptions: AgentServiceOptions = {
   invokeAgent: async (input, memory, traceId, cookie, control) => backend.withCookie(cookie, async () => {
     const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(control?.signal ? [control.signal] : [])]);
     return backend.withSignal(signal, async () => {
+    if (input.clarificationAnswers?.length) {
+      const catalog = await loadWorkspaceCatalog(input.workspaceId);
+      const fast = await tryDeterministicScheduleFastPath({
+        workspaceId: input.workspaceId,
+        requestId: input.rootRequestId ?? input.requestId,
+        originalMessage: input.message,
+        answers: input.clarificationAnswers,
+        catalog,
+        backendRequest,
+      });
+      if (fast) {
+        await control?.onText?.(fast.answer);
+        return fast;
+      }
+    }
     const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId, model: configuration.model, signal, log: logEvent, persistence: control?.budgetPersistence });
     const domainGuard = createDomainGuard(createModel('guard'));
     return runScopedTeachingRequest({
@@ -188,9 +219,13 @@ const serviceOptions: AgentServiceOptions = {
           clarification = persistedPreparation.clarification ?? clarification;
           clarificationBindings = persistedPreparation.bindings?.length ? persistedPreparation.bindings : clarificationBindings;
         } else if (!clarification && !checkpoint?.tasks.some(task => task.graph?.cancelled)) {
+          const now = new Date();
+          const timeZone = 'Asia/Shanghai';
+          const today = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+          const weekday = new Intl.DateTimeFormat('zh-CN', { timeZone, weekday: 'long' }).format(now);
           const completeness = await runtime.invoke('schedule_intent', () => domainGuard.scheduleIntent.invoke([
-            { role: 'system', content: '你只负责判断教师是否在处理排课，并按每节课列出缺少的字段。不要回答业务，不要猜测任何字段。若不是排课，items必须为空。批量排课要逐节保留。' },
-            { role: 'user', content: JSON.stringify({ request: scopedMessage, answers: input.clarificationAnswers, recentContext: memory.recentTurns.slice(-6), preparedCandidates: candidates.map((candidate) => candidate.kind === 'LESSON' ? candidate.preview : undefined).filter(Boolean) }) },
+            { role: 'system', content: '你只负责判断教师是否在处理排课，并按每节课列出缺少的字段。不要回答业务，不要猜测任何字段。若不是排课，items必须为空。批量排课要逐节保留。注意：上下文已给出当前日期(today/weekday/timeZone)，教师提到的相对日期（如今天、明天、后天、大后天、本周X、下周X）属于已明确提供 date，不得将 date 列入 missing；口语时间点（如晚上7点、上午9点半、19点）属于已明确提供 time，不得将 time 列入 missing。' },
+            { role: 'user', content: JSON.stringify({ today, weekday, timeZone, request: scopedMessage, answers: input.clarificationAnswers, recentContext: memory.recentTurns.slice(-6), preparedCandidates: candidates.map((candidate) => candidate.kind === 'LESSON' ? candidate.preview : undefined).filter(Boolean) }) },
           ], { signal }));
           if (completeness.isScheduleRequest && completeness.items.some((item) => item.missing.length)) {
             // Ownership comes from actual schedule tasks; refuse a positional guess when counts differ.

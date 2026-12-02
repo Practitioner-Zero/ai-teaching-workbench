@@ -82,9 +82,12 @@ export function CompensationRulesPage() {
           <div><dt>一对一</dt><dd>{formatCurrencyFen(current.oneToOneHourlyRateFen)} / 小时</dd></div>
           <div><dt>班课档位</dt><dd>{current.groupRateBands.length} 档</dd></div>
         </dl>
+        <div className="rule-card-footer">
+          <small>调整后从新月份生效，不影响历史课时</small>
+          <button className="primary-button rule-create-button" type="button" onClick={startCreate}><Plus size={16} strokeWidth={2.2} aria-hidden="true" />配置下期规则</button>
+        </div>
       </section>
       {latest.id !== current.id && <section className="rule-next-strip"><span>下期规则 V{latest.versionNumber}</span><b>{latest.effectiveFrom} 生效</b></section>}
-      <button className="primary-button rule-create-button" type="button" onClick={startCreate}><Plus size={17} strokeWidth={2.2} aria-hidden="true" />配置下期规则</button>
       <section className="rule-history">
         <div className="catalog-group-heading"><div><span>HISTORY</span><h2>版本记录</h2></div><b>{versions.length}</b></div>
         <div className="rule-history-list">

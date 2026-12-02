@@ -97,11 +97,46 @@ export function WorkspaceRequired() {
 
   const createMutation = useMutation({
     mutationFn: (request: BootstrapRequest) => workspaceApi.bootstrap(request, bootstrapKeyRef.current),
-    onSuccess: async (bootstrap) => { await refreshMe(); setWorkspaceId(bootstrap.workspace.id) },
+    onSuccess: async (bootstrap) => {
+      await refreshMe()
+      setWorkspaceId(bootstrap.workspace.id)
+    },
     onError: (error) => setSubmitError(getRequestError(error)),
   })
 
   const busy = createMutation.isPending
+
+  function handleSkipAndEnter() {
+    if (busy) return
+    setSubmitError(undefined)
+    setErrors({})
+    const starterRequest: BootstrapRequest = {
+      teacherExternalId: teacherExternalIdRef.current,
+      timezone: 'Asia/Shanghai',
+      weekStartsOn: 1,
+      students: [{ displayName: '示例学生', disambiguationNote: '可在「我的」里随时修改或归档' }],
+      subjects: [{ name: '数学' }],
+      compensationRule: {
+        effectiveFrom: firstDayOfCurrentMonth(),
+        monthlyBaseSalaryFen: 0,
+        monthlyObligationMinutes: 0,
+        bottomSalaryStrategy: 'FULL',
+        shortfallDeductionPerHourFen: 0,
+        durationBasis: 'ACTUAL',
+        thresholdStrategy: 'SPLIT_BY_MINUTE',
+        headcountBasis: 'ACTUAL_ATTENDANCE',
+        oneToOneHourlyRateFen: 0,
+        groupRateBands: [{ minHeadcount: 2, maxHeadcount: 6, hourlyRateFen: 0 }],
+        outcomePolicies: (['CANCELLED', 'LEAVE', 'ABSENT', 'TRIAL', 'MAKEUP'] as ExceptionalOutcome[])
+          .map((outcomeCode) => ({ outcomeCode, countsTowardObligation: false, eligibleForPerformance: false })),
+      },
+    }
+    createMutation.mutate(starterRequest, {
+      onSuccess: (bootstrap) => {
+        try { localStorage.setItem('kejian.onboardingGuide:' + bootstrap.workspace.id, 'active') } catch { /* ignore */ }
+      },
+    })
+  }
 
   function handleCreate(event: FormEvent) {
     event.preventDefault()
@@ -132,9 +167,19 @@ export function WorkspaceRequired() {
   return (
     <section className="workspace-entry">
       <div className="entry-intro">
-        <div className="entry-intro-kicker"><span>SETUP / WORKBENCH</span><i>01 — 03</i></div>
-        <h1>创建教学工作台</h1>
-        <p>填写学生、科目和课酬规则，完成后就可以开始排课。</p>
+        <div className="entry-intro-kicker"><span>SETUP / KEJIAN</span><i>01 — 03</i></div>
+        <h1>欢迎来到课间</h1>
+        <p>可以先填好学生、科目与课酬规则；也可以先跳过直接逛逛，进去后再按引导一步步配齐。</p>
+        <div className="entry-skip-banner">
+          <div>
+            <b>不想现在填表单？</b>
+            <small>先用默认空配置进入工作台，首页会为你保留三步新手引导。</small>
+          </div>
+          <button className="secondary-button" type="button" disabled={busy} onClick={handleSkipAndEnter}>
+            <Sparkles size={15} aria-hidden="true" />
+            {busy ? '正在进入…' : '先跳过，直接体验'}
+          </button>
+        </div>
       </div>
 
       <form className="entry-panel setup-form" onSubmit={handleCreate} noValidate>

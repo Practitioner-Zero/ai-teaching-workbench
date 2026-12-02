@@ -216,6 +216,13 @@ export const agentApi = {
     method: 'POST',
     body: JSON.stringify({ requestId }),
   }),
+  deleteConversation: (workspaceId: string, conversationId: string) => apiRequest<{ removed: number }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/agent/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'DELETE',
+  }),
+  transcribeSpeech: (workspaceId: string, audioBase64: string, language = 'zh') => apiRequest<{ text: string; durationSec: number; elapsedMs: number; model?: string }>('/api/agent/speech/transcribe', {
+    method: 'POST',
+    body: JSON.stringify({ workspaceId, audioBase64, language }),
+  }),
   status: (request: AgentRunIdentity, signal?: AbortSignal) => apiRequest<AgentRunSnapshot>('/api/agent/runs/status', {
     method: 'POST', body: JSON.stringify(request), signal,
   }),

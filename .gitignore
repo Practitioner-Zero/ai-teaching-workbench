@@ -19,6 +19,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
 # IDE and OS
 .idea/
@@ -29,6 +30,7 @@ Thumbs.db
 
 # Logs
 *.log
+.logs/
 
 # Local PostgreSQL data (never commit real business data or database internals)
 output/postgresql-workbench-data/
@@ -54,3 +56,6 @@ output/postgresql-workbench-data/
 *.key
 *.dump
 *.backup
+
+vector-store/.data/
+doc-parser/.models/

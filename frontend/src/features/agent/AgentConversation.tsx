@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Coins, Copy, PencilLine, Repeat, RotateCcw, Square, X } from 'lucide-react'
+import { ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Coins, Copy, Mic, MicOff, PencilLine, Repeat, RotateCcw, Square, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi, ApiRequestError } from '../../api/client'
 import { getRequestError } from '../../api/errors'
@@ -16,6 +16,7 @@ import type {
   AgentRunSnapshot,
 } from '../../api/types'
 import { newIdempotencyKey } from '../../lib/format'
+import { useVoiceInput } from '../../lib/useVoiceInput'
 import { CandidateCard, formatAgentAnswer } from './AgentCandidateCards'
 import { AgentDeckArt, PromptThumbArt, type AgentDeckCategory, type PhotoAssetKey } from '../../components/GlassArtwork'
 import { ClarificationForm } from './ClarificationForm'
@@ -157,6 +158,18 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const [resumable, setResumable] = useState(false)
   const [hasNewReply, setHasNewReply] = useState(false)
   const [initialMessageIds] = useState(() => new Set(historyMessages(history).map((message) => message.id)))
+  const [finishedTypingIds, setFinishedTypingIds] = useState<Set<string>>(() => new Set(historyMessages(history).map((message) => message.id)))
+  const markTypingDone = (id: string) => {
+    setFinishedTypingIds((current) => (current.has(id) ? current : new Set([...current, id])))
+  }
+  const markTypingActive = (id: string) => {
+    setFinishedTypingIds((current) => {
+      if (!current.has(id)) return current
+      const next = new Set(current)
+      next.delete(id)
+      return next
+    })
+  }
   const [acceptedQuestions, setAcceptedQuestions] = useState<Set<string>>(() => {
     const completed = history.filter((turn) => turn.response)
     return new Set(completed.slice(1).flatMap((turn) => turn.response?.clarification ? [turn.response.clarification.questionId] : []))
@@ -260,6 +273,28 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const busy = status === 'submitted' || status === 'streaming'
   const unresolved = runState === 'RUNNING' || runState === 'STOPPING' || runState === 'UNKNOWN'
   const blocked = busy || checking || unresolved || rewinding
+
+  const voice = useVoiceInput({
+    transcribe: async (audioBase64) => {
+      const res = await agentApi.transcribeSpeech(workspaceId, audioBase64, 'zh')
+      return res.text
+    },
+    getCurrentText: () => draft,
+    onTranscript: (nextText) => {
+      setDraft(nextText)
+      requestAnimationFrame(() => {
+        if (!composer.current) return
+        composer.current.style.height = 'auto'
+        composer.current.style.height = Math.min(composer.current.scrollHeight, 120) + 'px'
+      })
+    },
+  })
+
+  useEffect(() => {
+    if (blocked && voice.listening) {
+      void voice.stop()
+    }
+  }, [blocked, voice.listening, voice.stop])
 
   function saveRetryTurn(next: SavedRetryTurn) {
     setRetryTurn(next)
@@ -388,10 +423,12 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       }
       if (!nearBottom.current && nextHeight > height) setHasNewReply(true)
       height = nextHeight
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        if (nearBottom.current && messagesCountRef.current > 0) panel.scrollTop = panel.scrollHeight
-      })
+      if (nearBottom.current && messagesCountRef.current > 0 && !frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          if (nearBottom.current && messagesCountRef.current > 0) panel.scrollTop = panel.scrollHeight
+        })
+      }
     })
     observer.observe(content)
     observer.observe(panel)
@@ -627,7 +664,21 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       && latestQuestion?.questionId === retryTurn.clarification.questionId
       && !acceptedQuestions.has(retryTurn.clarification.questionId)
       && !closedQuestions.has(retryTurn.clarification.questionId)
-    await ask(retryTurn.message, canReuseClarification ? retryTurn.clarification : undefined)
+    if (canReuseClarification) {
+      // Remove the failed/interrupted trailing turn locally so the retry replaces it cleanly.
+      const lastUserIndex = [...messages].map((item) => item.role).lastIndexOf('user')
+      if (lastUserIndex >= 0 && messageText(messages[lastUserIndex]) === retryTurn.message.trim()) {
+        setMessages((current) => current.slice(0, lastUserIndex))
+      }
+      await ask(retryTurn.message, retryTurn.clarification)
+      return
+    }
+    const lastUser = [...messages].reverse().find((item) => item.role === 'user')
+    if (lastUser) {
+      await rewindAndAsk(lastUser.id, retryTurn.message)
+      return
+    }
+    await ask(retryTurn.message)
   }
 
   async function cancelAndRetry() {
@@ -757,15 +808,19 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             const animateText = entry.role === 'assistant' && !initialMessageIds.has(entry.id)
             const plainText = messageText(entry)
             const isLastAssistant = entry.role === 'assistant' && messageIndex === messages.length - 1
+            const isStreaming = busy && isLastAssistant
+            const isTextSettled = entry.role !== 'assistant' || !animateText || (!isStreaming && (!plainText || finishedTypingIds.has(entry.id)))
             const canRegenerateCompleted = isLastAssistant && !blocked && Boolean(latestUserText) && candidates.length === 0 && !result?.clarification
 
             return (
               <article className="agent-turn" key={entry.id}>
-                <div className={`agent-turn-meta${entry.role === 'user' ? ' is-user' : ''}`}>
-                  {entry.role === 'assistant' && <i className="agent-role-dot" aria-hidden="true" />}
-                  <span>{entry.role === 'user' ? '我的提问' : '教学助手'}</span>
-                  {!!candidates.length && <span>· 待确认 {candidates.length} 项</span>}
-                </div>
+                {entry.role === 'assistant' && (
+                  <div className="agent-turn-meta">
+                    <i className="agent-role-dot" aria-hidden="true" />
+                    <span>小序</span>
+                    {!!candidates.length && <span>· 待确认 {candidates.length} 项</span>}
+                  </div>
+                )}
 
                 {entry.role === 'user' && editingMessageId === entry.id ? (
                   <div className="agent-inline-editor">
@@ -817,11 +872,20 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                   <>
                     <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
                       {entry.parts.map((part, index) => (
-                        part.type === 'text' ? <TypewriterMarkdown key={index} text={part.text} animate={animateText} /> : null
+                        part.type === 'text' ? (
+                          <TypewriterMarkdown
+                            key={index}
+                            text={part.text}
+                            animate={animateText}
+                            streaming={isStreaming}
+                            onStart={animateText ? () => markTypingActive(entry.id) : undefined}
+                            onComplete={animateText ? () => markTypingDone(entry.id) : undefined}
+                          />
+                        ) : null
                       ))}
                     </div>
 
-                    {plainText && (
+                    {plainText && isTextSettled && (
                       <div className={`agent-bubble-tools${entry.role === 'user' ? ' is-user' : ''}`}>
                         {entry.role === 'user' ? (
                           <button
@@ -860,52 +924,56 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                   </>
                 )}
 
-                {!!result?.steps?.length && (result.steps.length > 1 || result.steps.some((step) => step.candidateIds.length > 0 || step.status !== 'RESULT_RETURNED')) && (
-                  <AgentStepsList steps={result.steps} candidates={candidates} workspaceId={workspaceId} />
-                )}
+                {isTextSettled && (
+                  <div className="agent-post-reveal">
+                    {!!result?.steps?.length && (result.steps.length > 1 || result.steps.some((step) => step.candidateIds.length > 0 || step.status !== 'RESULT_RETURNED')) && (
+                      <AgentStepsList steps={result.steps} candidates={candidates} workspaceId={workspaceId} />
+                    )}
 
-                {candidates.map((item) => (
-                  <CandidateAction
-                    key={item.id}
-                    candidate={item}
-                    workspaceId={workspaceId}
-                    disabled={blocked}
-                    onExecuted={(candidateId) => approvalContinuation.current(candidateId)}
-                  />
-                ))}
-
-                {!!result?.knowledgeSources?.length && (
-                  <details className="agent-knowledge-sources">
-                    <summary>查看规则参考 · {result.knowledgeSources.length} 条</summary>
-                    <p>这些是回复当时检索的参考，规则可能已更新。涉及课时和课酬，请以工作台确认的记录为准。</p>
-                    {result.knowledgeSources.map((source) => (
-                      <section key={source.ruleId}>
-                        <b>{source.title}</b>
-                        <p>{source.content}</p>
-                        <small>规则更新时间：{new Date(source.updatedAt).toLocaleString('zh-CN')} · 检索时间：{new Date(source.retrievedAt).toLocaleString('zh-CN')}</small>
-                      </section>
+                    {candidates.map((item) => (
+                      <CandidateAction
+                        key={item.id}
+                        candidate={item}
+                        workspaceId={workspaceId}
+                        disabled={blocked}
+                        onExecuted={(candidateId) => approvalContinuation.current(candidateId)}
+                      />
                     ))}
-                  </details>
-                )}
 
-                {result?.notices?.map((code) => (
-                  <p className="agent-safety-note" role="status" key={code}>
-                    {code === 'MEMORY_READ_UNAVAILABLE'
-                      ? '暂时没能找回之前的对话和表达偏好，本次仅参考当前可用内容。'
-                      : '这次对话暂时没能保存，重新打开后可能需要补充说明。'}
-                  </p>
-                ))}
+                    {!!result?.knowledgeSources?.length && (
+                      <details className="agent-knowledge-sources">
+                        <summary>查看规则参考 · {result.knowledgeSources.length} 条</summary>
+                        <p>这些是回复当时检索的参考，规则可能已更新。涉及课时和课酬，请以工作台确认的记录为准。</p>
+                        {result.knowledgeSources.map((source) => (
+                          <section key={source.ruleId}>
+                            <b>{source.title}</b>
+                            <p>{source.content}</p>
+                            <small>规则更新时间：{new Date(source.updatedAt).toLocaleString('zh-CN')} · 检索时间：{new Date(source.retrievedAt).toLocaleString('zh-CN')}</small>
+                          </section>
+                        ))}
+                      </details>
+                    )}
 
-                {result?.clarification && (
-                  <ClarificationForm
-                    key={result.clarification.questionId}
-                    question={result.clarification}
-                    draftKey={'teaching-workbench-agent-clarification:' + workspaceId + ':' + conversationId + ':' + result.clarification.questionId}
-                    accepted={acceptedQuestions.has(result.clarification.questionId)}
-                    rejected={request.current?.clarification?.questionId === result.clarification.questionId ? rejectedFields : undefined}
-                    disabled={blocked || acceptedQuestions.has(result.clarification.questionId) || closedQuestions.has(result.clarification.questionId) || latestQuestion?.questionId !== result.clarification.questionId}
-                    onReply={(values) => void ask('已补充所选信息，请继续处理原来的完整需求。', { questionId: result.clarification!.questionId, values })}
-                  />
+                    {result?.notices?.map((code) => (
+                      <p className="agent-safety-note" role="status" key={code}>
+                        {code === 'MEMORY_READ_UNAVAILABLE'
+                          ? '暂时没能找回之前的对话和表达偏好，本次仅参考当前可用内容。'
+                          : '这次对话暂时没能保存，重新打开后可能需要补充说明。'}
+                      </p>
+                    ))}
+
+                    {result?.clarification && (
+                      <ClarificationForm
+                        key={result.clarification.questionId}
+                        question={result.clarification}
+                        draftKey={'teaching-workbench-agent-clarification:' + workspaceId + ':' + conversationId + ':' + result.clarification.questionId}
+                        accepted={acceptedQuestions.has(result.clarification.questionId)}
+                        rejected={request.current?.clarification?.questionId === result.clarification.questionId ? rejectedFields : undefined}
+                        disabled={blocked || acceptedQuestions.has(result.clarification.questionId) || closedQuestions.has(result.clarification.questionId) || latestQuestion?.questionId !== result.clarification.questionId}
+                        onReply={(values) => void ask('已补充所选信息，请继续处理原来的完整需求。', { questionId: result.clarification!.questionId, values })}
+                      />
+                    )}
+                  </div>
                 )}
               </article>
             )
@@ -931,23 +999,16 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             </div>
           )}
 
-          {((identity.current && runState !== 'COMPLETED' && !busy) || canDirectRetry || (resumable && !busy)) ? (
-            <div className="agent-recovery-bar" aria-label="对话恢复与重试">
+          {(canDirectRetry || (resumable && !busy) || (runState === 'UNKNOWN' && !busy && Boolean(retryTurn?.message))) ? (
+            <div className="agent-recovery-bar" aria-label="对话重试">
               <span>
                 {runState === 'UNKNOWN'
-                  ? '进度尚未确认：可先安全核对结果，或中止当前轮次后重新生成'
+                  ? '刚才的处理状态未返回，可直接重新生成或修改后再发'
                   : runState === 'CANCELLED' || runState === 'NOT_FOUND'
-                    ? '本次回复已中断，可一键重试原提问或修改后再发'
-                    : runState === 'FAILED'
-                      ? '处理未完成，可一键重试或调整描述后再发'
-                      : '可重新核对刚才的处理状态'}
+                    ? '本次回复已中断，可覆盖重生成或修改后再发'
+                    : '处理未完成，可覆盖重生成或修改后再发'}
               </span>
               <div className="agent-recovery-actions">
-                {identity.current && !busy && (
-                  <button className="secondary-button" type="button" disabled={checking} onClick={() => void recover()}>
-                    核对并找回结果
-                  </button>
-                )}
                 {resumable && !busy && (
                   <button className="primary-button" type="button" disabled={checking} onClick={() => void recover(false, undefined, true)}>
                     从上次进度继续
@@ -955,7 +1016,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                 )}
                 {runState === 'UNKNOWN' && !busy && retryTurn?.message && (
                   <button className="primary-button" type="button" disabled={checking} onClick={() => void cancelAndRetry()}>
-                    <RotateCcw size={14} aria-hidden="true" />中止并重试
+                    <RotateCcw size={14} aria-hidden="true" />重新生成
                   </button>
                 )}
                 {canDirectRetry && (
@@ -972,8 +1033,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             </div>
           ) : null}
 
-          {latestCompletedTurn && !latestCompletedTurn.clarification && (
-            <FollowUpChips result={latestCompletedTurn} disabled={blocked} onSelectPrompt={(prompt) => void ask(prompt)} />
+          {latestCompletedTurn && !latestCompletedTurn.clarification && !busy && (!lastMessage || initialMessageIds.has(lastMessage.id) || finishedTypingIds.has(lastMessage.id)) && (
+            <div className="agent-post-reveal">
+              <FollowUpChips result={latestCompletedTurn} disabled={blocked} onSelectPrompt={(prompt) => void ask(prompt)} />
+            </div>
           )}
         </div>
       </div>
@@ -1010,16 +1073,36 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
           </div>
         )}
 
-        <form className="agent-input-bar" onSubmit={submit}>
+        {(voice.listening || voice.transcribing) && (
+          <div className="agent-voice-status" role="status" aria-live="polite">
+            <i className="agent-voice-pulse" aria-hidden="true" />
+            <span>
+              {voice.transcribing
+                ? '正在本地离线转文字…'
+                : `正在录音 ${String(Math.floor(voice.elapsedSec / 60)).padStart(1, '0')}:${String(voice.elapsedSec % 60).padStart(2, '0')} · 说完点麦克风转文字`}
+            </span>
+          </div>
+        )}
+        {!voice.listening && !voice.transcribing && voice.voiceError && (
+          <div className="agent-voice-status is-error" role="alert">
+            <span>{voice.voiceError}</span>
+            <button type="button" className="agent-voice-dismiss" aria-label="关闭语音提示" onClick={voice.clearVoiceError}>
+              <X size={12} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <form className={`agent-input-bar${voice.listening ? ' is-listening' : ''}`} onSubmit={(event) => { if (voice.listening) void voice.stop(); submit(event) }}>
           <textarea
             ref={composer}
-            aria-label="告诉助手你的需求"
+            aria-label="告诉小序你的需求"
             value={draft}
             maxLength={1000}
             rows={1}
             enterKeyHint="send"
-            placeholder="像发微信一样说：明天 7 点给小明排数学…"
+            placeholder={voice.listening ? '正在录音，说完点麦克风转文字…' : voice.transcribing ? '正在离线识别语音…' : '像发微信一样说：明天 7 点给小明排数学…'}
             onChange={(event) => {
+              if (voice.voiceError) voice.clearVoiceError()
               setDraft(event.target.value)
               event.currentTarget.style.height = 'auto'
               event.currentTarget.style.height = Math.min(event.currentTarget.scrollHeight, 120) + 'px'
@@ -1027,6 +1110,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault()
+                if (voice.listening) void voice.stop()
                 void ask(draft)
               }
             }}
@@ -1036,9 +1120,22 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
               type="button"
               className="agent-clear-draft"
               aria-label="清空输入"
-              onClick={() => setDraft('')}
+              onClick={() => { if (voice.listening) void voice.stop(); setDraft('') }}
             >
               <X size={14} aria-hidden="true" />
+            </button>
+          )}
+          {!busy && !unresolved && (
+            <button
+              type="button"
+              className={`agent-voice-btn${voice.listening ? ' is-listening' : ''}`}
+              aria-label={voice.listening ? '结束录音并转文字' : voice.transcribing ? '正在离线转文字' : '本地离线语音输入'}
+              aria-pressed={voice.listening}
+              title={voice.supported ? (voice.listening ? '点击结束并转文字' : '本地离线语音输入') : '当前浏览器不支持麦克风录音'}
+              disabled={blocked || voice.transcribing}
+              onClick={voice.toggle}
+            >
+              {voice.listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
             </button>
           )}
           {busy || unresolved ? (
@@ -1174,10 +1271,28 @@ function FollowUpChips({
 }
 
 /** Reveal newly received assistant text progressively without changing the stored message. */
-function TypewriterMarkdown({ text, animate }: { text: string; animate: boolean }) {
+function TypewriterMarkdown({
+  text,
+  animate,
+  streaming = false,
+  onStart,
+  onComplete,
+}: {
+  text: string
+  animate: boolean
+  streaming?: boolean
+  onStart?: () => void
+  onComplete?: () => void
+}) {
   const [visibleLength, setVisibleLength] = useState(animate ? 0 : text.length)
   const visibleRef = useRef(animate ? 0 : text.length)
   const previousText = useRef(text)
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
+  const onStartRef = useRef(onStart)
+  onStartRef.current = onStart
+  const onCompleteRef = useRef(onComplete)
+  onCompleteRef.current = onComplete
   const [typing, setTyping] = useState(false)
 
   useEffect(() => {
@@ -1188,6 +1303,7 @@ function TypewriterMarkdown({ text, animate }: { text: string; animate: boolean 
       setVisibleLength(target.length)
       setTyping(false)
       previousText.current = target
+      if (!streaming) onCompleteRef.current?.()
       return
     }
     if (!target.startsWith(previousText.current)) {
@@ -1197,38 +1313,67 @@ function TypewriterMarkdown({ text, animate }: { text: string; animate: boolean 
     previousText.current = target
     if (visibleRef.current >= target.length) {
       setTyping(false)
+      if (!streaming && target.length > 0) {
+        onCompleteRef.current?.()
+      }
       return
     }
     setTyping(true)
+    onStartRef.current?.()
     let frame = 0
     let last = performance.now()
-    const duration = Math.min(2_200, Math.max(600, target.length * 14))
-    const charsPerMs = target.length / duration
+    let budgetMs = 0
     const tick = (now: number) => {
       const pending = target.length - visibleRef.current
       if (pending <= 0) {
         setTyping(false)
+        if (!streamingRef.current && target.length > 0) {
+          onCompleteRef.current?.()
+        }
         return
       }
-      const next = Math.min(target.length, visibleRef.current + Math.max(1, Math.ceil(charsPerMs * Math.max(8, now - last))))
+      // Comfortable Chinese reading rhythm: ~28 chars/sec (36ms/char), gently faster on very long replies.
+      const msPerChar = pending > 360 ? 20 : pending > 180 ? 28 : 36
+      budgetMs += Math.min(64, Math.max(0, now - last))
       last = now
-      visibleRef.current = next
-      setVisibleLength(next)
-      if (next < target.length) frame = requestAnimationFrame(tick)
-      else setTyping(false)
+      const step = Math.floor(budgetMs / msPerChar)
+      if (step > 0) {
+        budgetMs -= step * msPerChar
+        const next = Math.min(target.length, visibleRef.current + step)
+        visibleRef.current = next
+        setVisibleLength(next)
+        if (next >= target.length) {
+          setTyping(false)
+          if (!streamingRef.current && target.length > 0) {
+            onCompleteRef.current?.()
+          }
+          return
+        }
+      }
+      frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [animate, text])
+  }, [animate, streaming, text])
 
-  if (!typing) return <div className="agent-markdown">{formatAgentAnswer(text)}</div>
+  const skipToEnd = () => {
+    if (!typing) return
+    visibleRef.current = text.length
+    setVisibleLength(text.length)
+    setTyping(false)
+    if (!streamingRef.current && text.length > 0) {
+      onCompleteRef.current?.()
+    }
+  }
+
   return (
-    <div className="agent-typewriter agent-typing" data-typing="true">
-      <div className="agent-typewriter-measure" aria-hidden="true">{formatAgentAnswer(text)}</div>
-      <div className="agent-markdown agent-typewriter-live">
-        {formatAgentAnswer(text.slice(0, visibleLength))}
-        <span className="agent-typing-caret" aria-hidden="true" />
-      </div>
+    <div
+      className={typing ? 'agent-markdown agent-typing' : 'agent-markdown'}
+      data-typing={typing ? 'true' : undefined}
+      onClick={typing ? skipToEnd : undefined}
+      title={typing ? '轻触可立即显示全文' : undefined}
+    >
+      {formatAgentAnswer(typing ? text.slice(0, visibleLength) : text)}
     </div>
   )
 }

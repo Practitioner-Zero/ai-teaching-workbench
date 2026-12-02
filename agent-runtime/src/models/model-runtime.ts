@@ -4,7 +4,7 @@ import { usageSource } from './structured-output.js';
 import { modelTraceContext } from './model-tracing.js';
 import { traceOperation } from '../infrastructure/telemetry.js';
 
-export const runtimeBudgetSchema = z.object({ attempts: z.number().int().min(0).max(24), tokens: z.number().int().nonnegative() }).strict();
+export const runtimeBudgetSchema = z.object({ attempts: z.number().int().min(0).max(48), tokens: z.number().int().nonnegative() }).strict();
 export type RuntimeBudget = z.infer<typeof runtimeBudgetSchema>;
 export type BudgetPersistence = { checkpoint?: RuntimeBudget; save: (budget: RuntimeBudget) => Promise<void> };
 
@@ -31,8 +31,8 @@ export function createModelRuntime(options: ModelRuntimeOptions) {
     async invoke<T>(purpose: 'route' | 'reason' | 'review' | 'schedule_intent' | 'handoff' | 'summary', operation: () => Promise<T>): Promise<T> {
       for (let attempt = 1; ; attempt++) {
         options.signal.throwIfAborted();
-        if (attempts >= 24) throw Object.assign(new Error('Model attempt budget exhausted'), { code: 'AGENT_BUDGET_EXCEEDED' });
-        if (tokens >= 120_000) throw Object.assign(new Error('Model token budget exhausted'), { code: 'AGENT_BUDGET_EXCEEDED' });
+        if (attempts >= 48) throw Object.assign(new Error('Model attempt budget exhausted'), { code: 'AGENT_BUDGET_EXCEEDED' });
+        if (tokens >= 240_000) throw Object.assign(new Error('Model token budget exhausted'), { code: 'AGENT_BUDGET_EXCEEDED' });
         attempts++;
         // Reserve before the provider call: a lost acknowledgement cannot replenish the budget.
         await save();

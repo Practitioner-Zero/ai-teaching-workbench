@@ -110,6 +110,19 @@ public class AgentConversationService {
         return new RewindResult(removed);
     }
 
+    @Transactional
+    public DeleteResult delete(UUID workspaceId, UUID conversationId) {
+        workbench.getBootstrap(workspaceId);
+        mapper.lockWorkspace(workspaceId);
+        if (mapper.active(workspaceId, conversationId) > 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "AGENT_CONVERSATION_BUSY", "这段对话仍在处理中，请稍后再删除。");
+        }
+        int removed = mapper.deleteConversation(workspaceId, conversationId);
+        memoryMapper.deleteTurns(workspaceId, conversationId);
+        memoryMapper.deleteConversation(workspaceId, conversationId);
+        return new DeleteResult(removed);
+    }
+
     private void checkOffset(int offset) {
         if (offset < 0 || offset > 100000) throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "请重新打开会话列表。");
     }
@@ -118,4 +131,5 @@ public class AgentConversationService {
     public record Conversation(UUID conversationId, String title, OffsetDateTime updatedAt) {}
     public record Turn(UUID requestId, UUID conversationId, String message, String state, JsonNode response, OffsetDateTime createdAt) {}
     public record RewindResult(int removed) {}
+    public record DeleteResult(int removed) {}
 }

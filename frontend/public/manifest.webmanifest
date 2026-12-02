@@ -1,6 +1,6 @@
 {
-  "name": "教师工作台",
-  "short_name": "教师工作台",
+  "name": "课间",
+  "short_name": "课间",
   "lang": "zh-CN",
   "start_url": "/",
   "display": "standalone",

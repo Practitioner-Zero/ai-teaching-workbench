@@ -17,7 +17,55 @@ export function selectedValues(value: string): string[] | undefined {
   } catch { return undefined }
 }
 
-export function clarificationErrors(question: { fields: ClarificationField[] }, values: Record<string, string>): Record<string, string> {
+/** Infer effective lesson type for a group from explicit field value or contextual label/title. */
+export function inferGroupLessonType(
+  questionTitle: string,
+  groupFields: ClarificationField[],
+  values: Record<string, string>,
+): 'ONE_TO_ONE' | 'GROUP' | undefined {
+  const lessonTypeField = groupFields.find((f) => f.source === 'lessonType')
+  if (lessonTypeField) {
+    const chosen = (values[lessonTypeField.id] ?? '').trim()
+    if (chosen === 'ONE_TO_ONE' || chosen === 'GROUP') return chosen
+  }
+  const hintText = [questionTitle, ...groupFields.map((f) => `${f.group ?? ''} ${f.label}`)].join(' ')
+  const hasOneToOne = /一对一|1对1|ONE_TO_ONE/i.test(hintText)
+  const hasGroup = /班课|小班|GROUP/i.test(hintText)
+  if (hasOneToOne && !hasGroup) return 'ONE_TO_ONE'
+  if (hasGroup && !hasOneToOne) return 'GROUP'
+  return undefined
+}
+
+/** Return the set of ISO weekdays (1=Mon..7=Sun) present between two YYYY-MM-DD dates (inclusive). */
+export function weekdaysInDateRange(startDate: string, endDate: string): Set<number> | undefined {
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || endDate < startDate) return undefined
+  const result = new Set<number>()
+  const start = new Date(`${startDate}T12:00:00Z`)
+  const end = new Date(`${endDate}T12:00:00Z`)
+  for (let d = new Date(start); d <= end && result.size < 7; d.setUTCDate(d.getUTCDate() + 1)) {
+    const day = d.getUTCDay()
+    result.add(day === 0 ? 7 : day)
+  }
+  return result
+}
+
+function isValidIsoDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+}
+
+function isStartDateField(field: ClarificationField): boolean {
+  return field.type === 'date' && /开始|起|from|start/i.test(`${field.id} ${field.label}`)
+}
+
+function isEndDateField(field: ClarificationField): boolean {
+  return field.type === 'date' && /结束|止|until|end/i.test(`${field.id} ${field.label}`)
+}
+
+function isDurationField(field: ClarificationField): boolean {
+  return /时长|duration/i.test(`${field.id} ${field.label}`)
+}
+
+export function clarificationErrors(question: { title?: string; fields: ClarificationField[] }, values: Record<string, string>): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const key of Object.keys(values)) if (!question.fields.some((field) => field.id === key)) errors[key] = '这项补充不属于当前问题，请重新选择。'
   for (const field of question.fields) {
@@ -33,7 +81,62 @@ export function clarificationErrors(question: { fields: ClarificationField[] }, 
     }
     if (field.type === 'number' && (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || !Number.isFinite(Number(value)))) errors[field.id] = '请填写有效数字，可以带小数。'
     if (field.type === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) errors[field.id] = '请按“09:30”这样的格式填写时间。'
-    if (field.type === 'date' && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) errors[field.id] = '请填写有效日期，例如 2026-10-22。'
+    if (field.type === 'date' && !isValidIsoDate(value)) errors[field.id] = '请填写有效日期，例如 2026-10-22。'
+
+    // Duration integer bounds check (1..720 minutes)
+    if (!errors[field.id] && isDurationField(field)) {
+      const numText = raw.startsWith('other:') ? raw.slice(6).trim().replace(/分钟$/u, '') : value
+      const minutes = Number(numText)
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 720) {
+        errors[field.id] = '上课时长需为 1–720 分钟的整数。'
+      }
+    }
   }
+
+  // Cross-field business constraints per group
+  const groups = new Map<string, ClarificationField[]>()
+  for (const field of question.fields) {
+    const key = field.group ?? '__default__'
+    const list = groups.get(key)
+    if (list) list.push(field)
+    else groups.set(key, [field])
+  }
+
+  for (const groupFields of groups.values()) {
+    const lessonType = inferGroupLessonType(question.title ?? '', groupFields, values)
+    const studentField = groupFields.find((f) => f.source === 'students')
+    if (studentField && !errors[studentField.id] && lessonType) {
+      const raw = values[studentField.id] ?? ''
+      const count = studentField.type === 'multiselect' ? (selectedValues(raw)?.length ?? 0) : (raw.trim() ? 1 : 0)
+      if (lessonType === 'ONE_TO_ONE' && count > 1) {
+        errors[studentField.id] = '一对一课程只能选择 1 名学生。'
+      } else if (lessonType === 'GROUP' && count > 0 && count < 2) {
+        errors[studentField.id] = '班课至少需要选择 2 名学生。'
+      }
+    }
+
+    const startField = groupFields.find(isStartDateField)
+    const endField = groupFields.find(isEndDateField)
+    if (startField && endField && !errors[startField.id] && !errors[endField.id]) {
+      const startVal = (values[startField.id] ?? '').trim()
+      const endVal = (values[endField.id] ?? '').trim()
+      if (isValidIsoDate(startVal) && isValidIsoDate(endVal)) {
+        if (endVal < startVal) {
+          errors[endField.id] = '结束日期不能早于开始日期。'
+        } else {
+          const weekdaysField = groupFields.find((f) => f.source === 'weekdays')
+          if (weekdaysField && !errors[weekdaysField.id]) {
+            const available = weekdaysInDateRange(startVal, endVal)
+            const rawDays = values[weekdaysField.id] ?? ''
+            const chosenDays = weekdaysField.type === 'multiselect' ? (selectedValues(rawDays) ?? []) : (rawDays ? [rawDays] : [])
+            if (available && chosenDays.length > 0 && !chosenDays.some((d) => available.has(Number(d)))) {
+              errors[weekdaysField.id] = '所选起止日期范围内不包含该星期，请调整日期或重复日。'
+            }
+          }
+        }
+      }
+    }
+  }
+
   return errors
 }

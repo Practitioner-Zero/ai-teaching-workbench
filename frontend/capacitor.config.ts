@@ -4,7 +4,7 @@ const remoteAppUrl = process.env.CAPACITOR_SERVER_URL?.replace(/\/$/, '')
 
 const config: CapacitorConfig = {
   appId: 'com.aistudy.teacherworkbench',
-  appName: '教师工作台',
+  appName: '课间',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

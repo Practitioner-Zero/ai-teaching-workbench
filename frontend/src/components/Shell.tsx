@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import * as Popover from '@radix-ui/react-popover'
-import { CalendarDays, Check, ChartNoAxesColumnIncreasing, ChevronLeft, Palette, Sparkles, Sun, UserRound } from 'lucide-react'
+import { CalendarDays, Check, ChartNoAxesColumnIncreasing, ChevronLeft, Palette, Sparkles, Sun, UserRound, Wifi, WifiOff } from 'lucide-react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import { THEMES, useTheme, type Theme } from '../theme'
 import { AmbientBackdrop } from './GlassArtwork'
@@ -42,18 +42,19 @@ export function Shell({ children }: { children: ReactNode }) {
         <Link className="shell-wordmark" to="/">
           <BrandMark />
           <span className="shell-wordmark-copy">
-            <b>教时账本</b>
-            <small>WORKBENCH</small>
+            <b>课间</b>
+            <small>KEJIAN</small>
           </span>
         </Link>
         <ThemePopoverButton />
       </header>
+      <NetworkStatusBanner />
       <main ref={screen} className="screen">{children}</main>
       {workspaceId && <nav className="bottom-nav" aria-label="主导航">
         <NavItem to="/" label="今日" icon={<Sun size={20} strokeWidth={1.85} />} active={location.pathname === '/'} />
         <NavItem to="/calendar" label="日历" icon={<CalendarDays size={20} strokeWidth={1.85} />} active={location.pathname === '/calendar'} />
         <NavItem to="/statistics" label="统计" icon={<ChartNoAxesColumnIncreasing size={20} strokeWidth={1.85} />} active={location.pathname === '/statistics'} />
-        <NavItem to="/agent" label="助手" icon={<Sparkles size={20} strokeWidth={1.85} />} active={location.pathname === '/agent'} />
+        <NavItem to="/agent" label="小序" icon={<Sparkles size={20} strokeWidth={1.85} />} active={location.pathname === '/agent'} />
         <NavItem to="/settings" label="我的" icon={<UserRound size={20} strokeWidth={1.85} />} active={location.pathname.startsWith('/settings')} />
       </nav>}
     </div>
@@ -128,5 +129,39 @@ export function Header({ title, subtitle, backTo }: { title: string; subtitle?: 
         {subtitle && <p>{subtitle}</p>}
       </div>
     </header>
+  )
+}
+
+function NetworkStatusBanner() {
+  const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
+  const [justRestored, setJustRestored] = useState(false)
+
+  useEffect(() => {
+    let timer: number | undefined
+    const handleOffline = () => {
+      window.clearTimeout(timer)
+      setJustRestored(false)
+      setOnline(false)
+    }
+    const handleOnline = () => {
+      setOnline(true)
+      setJustRestored(true)
+      timer = window.setTimeout(() => setJustRestored(false), 2600)
+    }
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
+    }
+  }, [])
+
+  if (online && !justRestored) return null
+  return (
+    <div className={`network-status-banner ${online ? 'is-online' : 'is-offline'}`} role="status" aria-live="polite">
+      {online ? <Wifi size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />}
+      <span>{online ? '网络回来啦，数据已恢复连接' : '当前离线，已缓存页面仍可浏览，联网后可继续记课和问助手'}</span>
+    </div>
   )
 }

@@ -1,5 +1,6 @@
 """Loopback-only, stateless lexical recall; tenant filtering belongs to the caller."""
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -18,7 +19,12 @@ class LocalBodyLimit:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         peer = scope.get("client")
-        if not peer or peer[0] not in ("127.0.0.1", "::1"):
+        allow_docker = os.environ.get("LLAMA_ALLOW_DOCKER_NET") == "1"
+        allowed_peer = peer and (
+            peer[0] in ("127.0.0.1", "::1")
+            or (allow_docker and peer[0].startswith(("10.", "172.", "192.168.")))
+        )
+        if not allowed_peer:
             return await JSONResponse({"code": "LOCAL_ONLY"}, 403)(scope, receive, send)
         chunks, total = [], 0
         while True:

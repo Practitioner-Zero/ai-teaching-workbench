@@ -3,18 +3,22 @@ import base64
 import io
 import json
 import os
+import threading
 import time
 import urllib.request
+import wave
 import zipfile
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_FILE_BYTES = 15 * 1024 * 1024
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 60
 MAX_VISION_IMAGES = 8
 MIN_VISION_IMAGE_W = 120
@@ -23,6 +27,10 @@ MAX_VLM_EDGE = 1280
 
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 VLM_MODEL = os.environ.get("VLM_MODEL", "qwen2.5vl:3b")
+ASR_MODEL = os.environ.get("ASR_MODEL", "base")
+ASR_INITIAL_PROMPT = "以下是教培老师的中文排课、改课、记课、课时与课酬指令，例如：明天晚上七点给小明排一节高中数学一对一。"
+_asr_lock = threading.Lock()
+_asr_model: Any = None
 
 SUPPORTED_FORMATS = ["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp", "bmp", "md", "markdown", "txt", "csv", "json"]
 
@@ -384,6 +392,72 @@ def _create_ocr_engine():
     return engine
 
 
+class TranscribeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    audioBase64: str = Field(min_length=16, max_length=14_000_000)
+    language: str = Field(default="zh", min_length=2, max_length=10)
+
+
+def _get_asr_model():
+    global _asr_model
+    if _asr_model is not None:
+        return _asr_model
+    with _asr_lock:
+        if _asr_model is not None:
+            return _asr_model
+        from pathlib import Path
+        from faster_whisper import WhisperModel
+        local_dir = Path(__file__).resolve().parent / ".models" / f"faster-whisper-{ASR_MODEL}"
+        if local_dir.exists() and (local_dir / "model.bin").exists():
+            _asr_model = WhisperModel(str(local_dir), device="cpu", compute_type="int8", local_files_only=True)
+        else:
+            _asr_model = WhisperModel(ASR_MODEL, device="cpu", compute_type="int8")
+        return _asr_model
+
+
+def _decode_wav_to_16k_float32(raw: bytes) -> tuple[np.ndarray, float]:
+    with wave.open(io.BytesIO(raw), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        framerate = wf.getframerate()
+        nframes = wf.getnframes()
+        pcm = wf.readframes(nframes)
+    if sampwidth != 2 or channels < 1 or framerate < 8000:
+        raise ValueError("UNSUPPORTED_WAV_FORMAT")
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    duration_sec = len(samples) / float(framerate)
+    if framerate != 16000 and len(samples) > 1:
+        target_len = max(1, int(round(len(samples) * 16000.0 / framerate)))
+        x_old = np.linspace(0.0, 1.0, len(samples), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
+        samples = np.interp(x_new, x_old, samples).astype(np.float32)
+    return samples, duration_sec
+
+
+def transcribe_wav_bytes(raw: bytes, language: str = "zh") -> dict[str, Any]:
+    started = time.perf_counter()
+    audio, duration_sec = _decode_wav_to_16k_float32(raw)
+    if duration_sec < 0.15:
+        return {"text": "", "durationSec": round(duration_sec, 2), "elapsedMs": int((time.perf_counter() - started) * 1000), "model": ASR_MODEL}
+    model = _get_asr_model()
+    segments, _info = model.transcribe(
+        audio,
+        language=language,
+        beam_size=3,
+        vad_filter=True,
+        initial_prompt=ASR_INITIAL_PROMPT if language.startswith("zh") else None,
+    )
+    text = "".join(seg.text for seg in segments).strip()
+    return {
+        "text": text,
+        "durationSec": round(duration_sec, 2),
+        "elapsedMs": int((time.perf_counter() - started) * 1000),
+        "model": ASR_MODEL,
+    }
+
+
 class LocalOnlyMiddleware:
     def __init__(self, app):
         self.app = app
@@ -391,7 +465,12 @@ class LocalOnlyMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             peer = scope.get("client")
-            if not peer or peer[0] not in ("127.0.0.1", "::1"):
+            allow_docker = os.environ.get("DOC_PARSER_ALLOW_DOCKER_NET") == "1"
+            allowed = peer and (
+                peer[0] in ("127.0.0.1", "::1")
+                or (allow_docker and peer[0].startswith(("10.", "172.", "192.168.")))
+            )
+            if not allowed:
                 return await JSONResponse({"code": "LOCAL_ONLY"}, 403)(scope, receive, send)
         return await self.app(scope, receive, send)
 
@@ -413,6 +492,8 @@ def create_app():
             "vlmModel": VLM_MODEL,
             "vlmReady": vlm_ready,
             "ocrEngine": "rapidocr-onnxruntime",
+            "asrModel": ASR_MODEL,
+            "asrLoaded": _asr_model is not None,
             "formats": SUPPORTED_FORMATS,
         }
 
@@ -433,6 +514,21 @@ def create_app():
         except Exception:
             raise HTTPException(status_code=422, detail="DOCUMENT_PARSE_FAILED")
         return result
+
+    @api.post("/transcribe")
+    async def transcribe_audio(payload: TranscribeRequest):
+        try:
+            raw = base64.b64decode(payload.audioBase64, validate=True)
+        except Exception:
+            raise HTTPException(status_code=400, detail="INVALID_BASE64")
+        if len(raw) == 0 or len(raw) > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="AUDIO_TOO_LARGE")
+        try:
+            return await asyncio.to_thread(transcribe_wav_bytes, raw, payload.language)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except Exception as err:
+            raise HTTPException(status_code=500, detail=f"ASR_FAILED:{type(err).__name__}")
 
     return api
 

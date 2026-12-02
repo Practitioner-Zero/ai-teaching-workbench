@@ -31,5 +31,11 @@ public class AgentConversationController {
         return service.rewind(workspaceId, conversationId, request == null ? null : request.requestId());
     }
 
+    @DeleteMapping("/{conversationId}")
+    public AgentConversationService.DeleteResult delete(
+            @PathVariable UUID workspaceId, @PathVariable UUID conversationId) {
+        return service.delete(workspaceId, conversationId);
+    }
+
     public record RewindRequest(UUID requestId) {}
 }
