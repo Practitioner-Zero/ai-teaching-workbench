@@ -103,6 +103,7 @@ const serviceOptions: AgentServiceOptions = {
   },
   memoryStore: createAgentMemoryStore(backendRequest),
   runStore: createHttpRunStore(backendRequest, configuration.serviceToken),
+  dailyRequestLimit: env.DAILY_AGENT_REQUEST_LIMIT ? Math.max(0, Number(env.DAILY_AGENT_REQUEST_LIMIT) || 0) : 0,
   transcribeSpeech: async (audioBase64, language, signal) => {
     const parserUrl = (env.DOC_PARSER_URL ?? 'http://127.0.0.1:18083').replace(/\/+$/, '');
     const res = await fetch(`${parserUrl}/transcribe`, {

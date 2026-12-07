@@ -28,6 +28,19 @@ export class AgentService implements OnModuleDestroy {
   private readonly requestInputs = new Map<string, { expiresAt: number; fingerprint: string }>();
   private readonly questions = new Map<string, PendingQuestion>();
   private readonly logEvent: AgentEventLogger;
+  private dailyCounter = { date: '', count: 0 };
+
+  private checkDailyQuota(): boolean {
+    const limit = this.options.dailyRequestLimit ?? 0;
+    if (limit <= 0) return true;
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.dailyCounter.date !== today) {
+      this.dailyCounter = { date: today, count: 0 };
+    }
+    if (this.dailyCounter.count >= limit) return false;
+    this.dailyCounter.count += 1;
+    return true;
+  }
 
   constructor(@Inject(AGENT_SERVICE_OPTIONS) private readonly options: AgentServiceOptions) {
     this.sessions = options.sessions ?? new ConversationSessionStore();
@@ -280,6 +293,10 @@ export class AgentService implements OnModuleDestroy {
     const invocationInput: AgentInvocationRequest = restored ? restored.input : reply && pending ? { ...parsed.data, message: pending.originalMessage, clarificationAnswers: [...pending.answers, { question: pending.question, values: reply.values }],
       ...(continuation ? { rootRequestId: continuation.rootRequestId, answeredQuestionIds: continuation.answeredQuestionIds } : {}),
     } : parsed.data;
+    if (!restored && !this.checkDailyQuota()) {
+      if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
+      return { status: 429, body: { code: 'AGENT_DAILY_LIMIT_REACHED', message: '今天的公开演示 AI 额度已用完，请明天再试，或先用今日/日历/统计手动记课与算薪。', traceId } };
+    }
     if (this.activeConversations.has(conversationKey)) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
       return { status: 409, body: { code: 'AGENT_CONVERSATION_BUSY', message: '上一条请求仍在处理，请稍后再试。', traceId } };

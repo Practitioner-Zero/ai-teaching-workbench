@@ -1,13 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, TextField } from '@radix-ui/themes'
-import { ArrowRight, ShieldCheck } from 'lucide-react'
-import { authApi, setUnauthorizedHandler } from '../api/client'
+import { ArrowRight, ShieldCheck, Sparkles } from 'lucide-react'
+import { authApi, setUnauthorizedHandler, workspaceApi } from '../api/client'
 import { ApiRequestError } from '../api/client'
 import { getRequestError } from '../api/errors'
-import type { AuthCredentials, AuthMe } from '../api/types'
+import type { AuthCredentials, AuthMe, BootstrapRequest } from '../api/types'
 import { AmbientBackdrop, AuthShowcaseArt } from '../components/GlassArtwork'
 import { BrandMark, ThemePopoverButton } from '../components/Shell'
+import { newIdempotencyKey } from '../lib/format'
 import { useTheme } from '../theme'
 
 type AuthContextValue = { me?: AuthMe; loading: boolean; login: (input: AuthCredentials) => Promise<void>; register: (input: AuthCredentials) => Promise<void>; refreshMe: () => Promise<AuthMe | undefined>; logout: () => Promise<void> }
@@ -72,6 +73,63 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
     catch (requestError) { setMessage(authErrorMessage(requestError)) }
     finally { setBusy(false) }
   }
+  async function handleDemoEntry() {
+    if (busy) return
+    setMessage('')
+    setFieldErrors({})
+    setBusy(true)
+    const demoCreds: AuthCredentials = { username: 'demo_teacher', password: 'KejianDemo2026!' }
+    try {
+      try {
+        await onLogin(demoCreds)
+      } catch (loginErr) {
+        if (loginErr instanceof ApiRequestError && (loginErr.status === 401 || loginErr.status === 404)) {
+          await onRegister(demoCreds)
+        } else {
+          throw loginErr
+        }
+      }
+      const meNow = await authApi.me()
+      if (meNow && meNow.workspaces.length === 0) {
+        const now = new Date()
+        const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
+        const demoBootstrap: BootstrapRequest = {
+          teacherExternalId: newIdempotencyKey(),
+          timezone: 'Asia/Shanghai',
+          weekStartsOn: 1,
+          students: [
+            { displayName: '张小明', disambiguationNote: '高二数学' },
+            { displayName: '李思思', disambiguationNote: '初三英语' },
+            { displayName: '陈浩然', disambiguationNote: '高一物理' },
+          ],
+          subjects: [{ name: '高中数学' }, { name: '初中物理' }],
+          compensationRule: {
+            effectiveFrom: monthStart,
+            monthlyBaseSalaryFen: 400000,
+            monthlyObligationMinutes: 2400,
+            bottomSalaryStrategy: 'FULL',
+            shortfallDeductionPerHourFen: 0,
+            durationBasis: 'ACTUAL',
+            thresholdStrategy: 'SPLIT_BY_MINUTE',
+            headcountBasis: 'ACTUAL_ATTENDANCE',
+            oneToOneHourlyRateFen: 18000,
+            groupRateBands: [{ minHeadcount: 2, maxHeadcount: 6, hourlyRateFen: 24000 }],
+            outcomePolicies: (['CANCELLED', 'LEAVE', 'ABSENT', 'TRIAL', 'MAKEUP'] as const).map((outcomeCode) => ({
+              outcomeCode,
+              countsTowardObligation: false,
+              eligibleForPerformance: false,
+            })),
+          },
+        }
+        await workspaceApi.bootstrap(demoBootstrap, newIdempotencyKey())
+        await onLogin(demoCreds)
+      }
+    } catch (requestError) {
+      setMessage(authErrorMessage(requestError))
+    } finally {
+      setBusy(false)
+    }
+  }
   const isLogin = mode === 'login'
   return (
     <main className={`auth-page theme-${theme}`}>
@@ -82,12 +140,12 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
       <section className="auth-card">
         <header className="auth-brand">
           <BrandMark />
-          <span className="auth-brand-name">教时账本</span>
+          <span className="auth-brand-name">课间</span>
         </header>
         <AuthShowcaseArt />
         <div className="auth-intro">
-          <h1>{isLogin ? '欢迎回来' : '开启教时账本'}</h1>
-          <p>{isLogin ? '排课、记课时、算课酬，顺手装进一本小账本。' : '三步建好专属课表与课酬账本，课后不再手算。'}</p>
+          <h1>{isLogin ? '欢迎回来' : '开启课间'}</h1>
+          <p>{isLogin ? '排课、记课时、算课酬，顺手理清每一天。' : '三步建好专属课表与课酬账本，课后不再手算。'}</p>
         </div>
         <form ref={form} onSubmit={submit} noValidate>
           <label className={fieldErrors.username ? 'auth-field has-error' : 'auth-field'}>
@@ -129,8 +187,12 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
               : <small className="auth-field-hint">{isLogin ? '至少 8 位字符' : '设一个 8 位以上的顺手密码'}</small>}
           </label>
           {(message || error !== undefined) && <div className="inline-error" role="alert">{message || authErrorMessage(error)}</div>}
-          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在翻开账本…' : isLogin ? '打开账本' : '建好账本，马上开始'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
+          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在打开…' : isLogin ? '进入课间' : '建好账号，马上开始'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
         </form>
+        <button type="button" className="secondary-button auth-demo-entry" disabled={busy} onClick={() => void handleDemoEntry()}>
+          <Sparkles size={15} aria-hidden="true" />
+          <span>一键免注册体验（演示工作台）</span>
+        </button>
         <p className="auth-privacy"><ShieldCheck size={14} aria-hidden="true" />排课与收入明细仅自己可见，安心记录</p>
         <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setFieldErrors({}); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>
       </section>
