@@ -156,6 +156,7 @@ export type AgentServiceOptions = {
   redisControl?: AgentControl;
   taskGateway?: import('../infrastructure/task-queue.js').TaskGateway;
   logEvent?: AgentEventLogger;
+  dailyRequestLimit?: number;
   withRequestContext?: <T>(cookie: string | undefined, action: () => Promise<T>) => Promise<T>;
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
   readCreatedStudent?: (workspaceId: string, candidateId: string) => Promise<string | undefined>;

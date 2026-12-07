@@ -48,6 +48,12 @@ function AccountControls() {
       </div>
       {workspaceId && <label className="workspace-select"><b>当前工作区</b><ValueSelect aria-label="当前工作区" value={workspaceId} onValueChange={setWorkspaceId} disabled={busy}>{me?.workspaces.map((workspace, index) => <option key={workspace.id} value={workspace.id}>{me.workspaces.length === 1 ? '个人工作区' : '工作区 ' + (index + 1)}</option>)}</ValueSelect></label>}
       {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="settings-attribution">
+        <span>课间 KEJIAN · Open Source under Apache-2.0</span>
+        <a href="https://github.com/Practitioner-Zero/ai-teaching-workbench" target="_blank" rel="noreferrer">
+          By Practitioner-Zero <ArrowUpRight size={13} aria-hidden="true" />
+        </a>
+      </div>
     </section>
   )
 }

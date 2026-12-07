@@ -1016,6 +1016,35 @@
 .onboarding-step b { font-size: 13.5px; color: var(--text); }
 .onboarding-step small { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 
+.settings-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.settings-attribution a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.auth-demo-entry {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 10px;
+  border-radius: 13px;
+}
+
 /* Settings */
 .settings-overview {
   position: relative;
