@@ -4,7 +4,7 @@ import { traceOperation } from '../infrastructure/telemetry.js';
 import { z } from "zod";
 import { ConversationSessionStore, type ConversationTurn } from "../context/session-store.js";
 import { compactConversationMemory } from '../context/memory-compaction.js';
-import type { InvocationControl } from './stream-contract.js';
+import { customModelConfigSchema, type InvocationControl } from './stream-contract.js';
 import { clarificationErrors } from '../../../shared/clarification.js';
 import { canResumeGraph } from '../orchestration/teaching-graph.js';
 import { canResumeCoordinator } from '../orchestration/teaching-coordinator.js';
@@ -153,8 +153,9 @@ export class AgentService implements OnModuleDestroy {
         snapshot.state = local.controller.signal.aborted ? 'STOPPING' : 'RUNNING';
       } else if (run?.state === 'FAILED') {
         // Old failure records have no termination marker; never infer cancellation from them.
-        const marker = z.object({ version: z.literal(1), termination: z.enum(['FAILED', 'CANCELLED']).optional() }).strict().safeParse(JSON.parse(run.resultJson ?? '{}'));
+        const marker = z.object({ version: z.literal(1), termination: z.enum(['FAILED', 'CANCELLED']).optional(), reasonCode: z.string().max(64).optional() }).strict().safeParse(JSON.parse(run.resultJson ?? '{}'));
         snapshot.state = marker.success && marker.data.termination === 'CANCELLED' ? 'CANCELLED' : 'FAILED';
+        if (marker.success && marker.data.reasonCode) snapshot.reasonCode = marker.data.reasonCode;
       } else if (run) {
         snapshot.state = cancel
           ? this.options.redisControl && await this.options.redisControl.cancel(parsed.data) ? 'STOPPING' : 'UNKNOWN'
@@ -293,9 +294,9 @@ export class AgentService implements OnModuleDestroy {
     const invocationInput: AgentInvocationRequest = restored ? restored.input : reply && pending ? { ...parsed.data, message: pending.originalMessage, clarificationAnswers: [...pending.answers, { question: pending.question, values: reply.values }],
       ...(continuation ? { rootRequestId: continuation.rootRequestId, answeredQuestionIds: continuation.answeredQuestionIds } : {}),
     } : parsed.data;
-    if (!restored && !this.checkDailyQuota()) {
-      if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
-      return { status: 429, body: { code: 'AGENT_DAILY_LIMIT_REACHED', message: '今天的公开演示 AI 额度已用完，请明天再试，或先用今日/日历/统计手动记课与算薪。', traceId } };
+    if (!restored && !control.customModel && !this.checkDailyQuota()) {
+      if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, 'FAILED', 'AGENT_DAILY_LIMIT_REACHED')).catch(() => undefined);
+      return { status: 429, body: { code: 'AGENT_DAILY_LIMIT_REACHED', message: '今天的公开演示体验额度已用完，你可以明天继续，或在「我的 → 自定义模型 API」填入个人密钥后不限次使用。', traceId } };
     }
     if (this.activeConversations.has(conversationKey)) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);
@@ -403,29 +404,58 @@ export class AgentService implements OnModuleDestroy {
     } catch (error) {
       const coordinationLost = control.signal?.reason instanceof ControlUnavailable;
       const cancelled = control.signal?.aborted === true && !coordinationLost;
-      const uncertain = coordinationLost || checkpointFailed || finalizing || getErrorCode(error) === 'AGENT_TOOL_OUTCOME_UNKNOWN';
-      if (claim?.claimed && !uncertain) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, cancelled ? 'CANCELLED' : 'FAILED')).catch(() => undefined);
+      const errorCode = getErrorCode(error);
+      const uncertain = coordinationLost || checkpointFailed || finalizing || errorCode === 'AGENT_TOOL_OUTCOME_UNKNOWN';
       const timedOut = !cancelled && isTimeoutError(error);
+      const status = getHttpStatus(error);
+      const errorName = error instanceof Error ? error.name : 'UnknownError';
+      const modelAuthFailed = !cancelled && (errorName === 'AuthenticationError' || errorName === 'PermissionDeniedError' || (Boolean(control.customModel) && (status === 401 || status === 403)));
+      const rateLimited = !cancelled && (status === 429 || errorName === 'RateLimitError');
+      const budgetExceeded = !cancelled && errorCode === 'AGENT_BUDGET_EXCEEDED';
+      const modelUnavailable = !cancelled && !timedOut && !modelAuthFailed && !rateLimited && (errorName === 'APIConnectionError' || errorName === 'InternalServerError' || errorName === 'NotFoundError');
+      const classifiedCode = !modelAuthFailed && status === 401 ? 'UNAUTHENTICATED'
+        : !modelAuthFailed && status === 403 ? 'WORKSPACE_FORBIDDEN'
+          : uncertain ? 'AGENT_RECOVERY_UNAVAILABLE'
+            : cancelled ? 'AGENT_CANCELLED'
+              : timedOut ? 'AGENT_REQUEST_TIMEOUT'
+                : budgetExceeded ? 'AGENT_BUDGET_EXCEEDED'
+                  : rateLimited ? 'AGENT_RATE_LIMITED'
+                    : modelAuthFailed ? 'AGENT_MODEL_AUTH_FAILED'
+                      : modelUnavailable ? 'AGENT_MODEL_UNAVAILABLE'
+                        : 'AGENT_QUERY_FAILED';
+      if (claim?.claimed && !uncertain) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, cancelled ? 'CANCELLED' : 'FAILED', classifiedCode)).catch(() => undefined);
       const zodIssues = error instanceof z.ZodError
         ? error.issues.slice(0, 5).map(issue => `${issue.path.join('.') || '<root>'}:${issue.code}`).join(', ')
         : undefined;
       this.logEvent("agent_error", {
         traceId,
         workspaceId: parsed.data.workspaceId,
-        errorName: error instanceof Error ? error.name : "UnknownError",
-        errorCode: getErrorCode(error),
-        httpStatus: getHttpStatus(error),
+        errorName,
+        errorCode,
+        httpStatus: status,
         ...(zodIssues ? { zodIssues } : {}),
       });
       this.logEvent("agent_request", { traceId, workspaceId: parsed.data.workspaceId, requestId: parsed.data.requestId, status: timedOut ? "TIMEOUT" : "FAILED", durationMs: Date.now() - startedAt });
-      const status = getHttpStatus(error);
       if (isServiceIdentityFailure(error)) {
         return { status: 503, body: { code: 'AGENT_RECOVERY_UNAVAILABLE', message: '助手暂时无法保存处理进度，请稍后再试。', traceId } };
       }
-      if (coordinationLost) return { status: 503, body: { code: 'AGENT_CONTROL_UNAVAILABLE', message: '助手暂时中断了处理，请先核对已有结果，再继续安排。', traceId } };
-      return { status: status === 401 || status === 403 ? status : timedOut ? 504 : 502, body: {
-        code: status === 401 ? "UNAUTHENTICATED" : status === 403 ? "WORKSPACE_FORBIDDEN" : uncertain ? 'AGENT_RECOVERY_UNAVAILABLE' : cancelled ? 'AGENT_CANCELLED' : timedOut ? "AGENT_REQUEST_TIMEOUT" : "AGENT_QUERY_FAILED",
-        message: status === 401 ? "请先登录" : status === 403 ? "无权访问该工作区" : uncertain ? '这次处理的状态还不确定，请先核对已有结果，避免重复安排。' : cancelled ? '已停止本次回复，未执行待确认的操作。' : timedOut ? '这次处理超时了，请先核对已有结果，再继续安排。' : '这次请求没能处理完成，请先核对已有结果，再继续安排。',
+      if (coordinationLost) return { status: 503, body: { code: 'AGENT_CONTROL_UNAVAILABLE', message: '刚才连接出现短暂波动，处理已暂停；请先看一眼课表再继续安排。', traceId } };
+      const responseStatus = !modelAuthFailed && (status === 401 || status === 403) ? status : rateLimited ? 429 : timedOut ? 504 : 502;
+      const humanMessage: Record<string, string> = {
+        UNAUTHENTICATED: '登录状态已过期，请重新登录后继续。',
+        WORKSPACE_FORBIDDEN: '当前账号无权访问这个工作区。',
+        AGENT_RECOVERY_UNAVAILABLE: '刚才连接中断，暂不确定最后一步是否完成；请先核对课表，避免重复排课。',
+        AGENT_CANCELLED: '你刚刚暂停了回复或切换了页面，课表与课酬账目未发生改动。',
+        AGENT_REQUEST_TIMEOUT: '这次思考等待时间较长，为免久等已自动停下；请先核对已有结果，再继续安排。',
+        AGENT_BUDGET_EXCEEDED: '这句话包含的安排步骤较多，建议拆成一两句更具体的指令再试。',
+        AGENT_RATE_LIMITED: '当前提问较密集或模型通道正忙，稍等几秒再试即可。',
+        AGENT_MODEL_AUTH_FAILED: '自定义模型密钥未通过校验或余额不足，请到「我的 → 自定义模型 API」核对。',
+        AGENT_MODEL_UNAVAILABLE: '模型服务暂时没有响应，可能是网络波动或通道繁忙；请先核对已有结果，再继续安排。',
+        AGENT_QUERY_FAILED: '刚才网络或模型通道出现波动，回复未能完整送达；请先核对已有结果，再继续安排。',
+      };
+      return { status: responseStatus, body: {
+        code: classifiedCode,
+        message: humanMessage[classifiedCode] ?? humanMessage.AGENT_QUERY_FAILED,
         traceId,
       } };
     } finally {
@@ -519,6 +549,59 @@ export class AgentService implements OnModuleDestroy {
           message: status === 401 ? '请先登录' : status === 403 ? '无权访问该工作区' : '本地语音转文字失败，请稍后重试。',
           traceId,
         },
+      };
+    }
+  }
+
+  async handleModelTest(
+    body: unknown,
+    headers: { requestedWith?: string; cookie?: string },
+  ): Promise<{ status: number; body: { ok: true; latencyMs: number; model: string } | { code: string; message: string; traceId: string } }> {
+    const traceId = crypto.randomUUID();
+    if (headers.requestedWith !== 'XMLHttpRequest') {
+      return { status: 403, body: { code: 'CSRF_REJECTED', message: '请求来源校验失败。', traceId } };
+    }
+    const schema = z.object({
+      workspaceId: z.string().uuid(),
+      baseUrl: customModelConfigSchema.shape.baseUrl,
+      model: customModelConfigSchema.shape.model,
+      apiKey: customModelConfigSchema.shape.apiKey,
+    }).strict();
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { code: 'INVALID_CUSTOM_MODEL_CONFIG', message: '请完整填写有效的 Base URL、模型名称和 API Key。', traceId } };
+    }
+    if (!this.options.testModel) {
+      return { status: 503, body: { code: 'MODEL_TEST_UNAVAILABLE', message: '当前环境未启用模型连通性测试。', traceId } };
+    }
+    const signal = AbortSignal.timeout(20_000);
+    const inContext = this.options.withRequestContext ?? (async <R>(_cookie: string | undefined, fn: () => Promise<R>) => fn());
+    try {
+      const data = await inContext(headers.cookie, async () => {
+        await this.options.authorizeWorkspace?.(parsed.data.workspaceId);
+        return this.options.testModel!({
+          baseUrl: parsed.data.baseUrl,
+          model: parsed.data.model,
+          apiKey: parsed.data.apiKey,
+        }, signal);
+      });
+      return { status: 200, body: data };
+    } catch (error) {
+      const status = getHttpStatus(error);
+      if (status === 401 || status === 403) {
+        return {
+          status,
+          body: {
+            code: status === 401 ? 'UNAUTHENTICATED' : 'WORKSPACE_FORBIDDEN',
+            message: status === 401 ? '请先登录' : '无权访问该工作区',
+            traceId,
+          },
+        };
+      }
+      const message = error instanceof Error && error.message ? error.message : '连接模型服务失败，请检查 Base URL、模型名称与 API Key。';
+      return {
+        status: 502,
+        body: { code: 'MODEL_TEST_FAILED', message, traceId },
       };
     }
   }

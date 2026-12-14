@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { ConversationSessionStore, type ConversationTurn } from '../context/session-store.js';
-import type { AgentClarification, InvocationControl } from './stream-contract.js';
+import type { AgentClarification, CustomModelConfig, InvocationControl } from './stream-contract.js';
 import { clarificationReplySchema } from './stream-contract.js';
 import type { AgentControl } from '../infrastructure/redis-control.js';
 import type { AgentRunStore } from '../infrastructure/run-store.js';
 export type AgentRunSnapshot = {
   requestId: string; conversationId: string;
   state: 'RUNNING' | 'STOPPING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' | 'NOT_FOUND';
+  reasonCode?: string;
   response?: AgentChatResponse;
   resumable?: boolean;
 };
@@ -161,6 +162,7 @@ export type AgentServiceOptions = {
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
   readCreatedStudent?: (workspaceId: string, candidateId: string) => Promise<string | undefined>;
   transcribeSpeech?: (audioBase64: string, language: string, signal?: AbortSignal) => Promise<{ text: string; durationSec: number; elapsedMs: number; model?: string }>;
+  testModel?: (config: CustomModelConfig, signal?: AbortSignal) => Promise<{ ok: true; latencyMs: number; model: string }>;
   knowledgeStudio?: {
     inspect: (workspaceId: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeIndexStatus>;
     sync: (workspaceId: string, signal?: AbortSignal) => Promise<import('../retrieval/knowledge-retrieval.js').KnowledgeSyncResult>;

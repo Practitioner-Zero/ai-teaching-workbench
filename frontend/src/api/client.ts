@@ -1,3 +1,5 @@
+import { getCustomModelHeaders, type CustomModelConfig } from '../lib/customModelConfig'
+
 export interface ApiErrorBody {
   code: string
   message: string
@@ -35,7 +37,11 @@ export const agentStreamUrl = apiBaseUrl + '/api/agent/chat/stream'
 // The streaming transport shares authentication with ordinary API requests.
 export const agentStreamFetch: typeof fetch = async (input, init) => {
   const generation = authGeneration
-  const response = await fetch(input, init)
+  const headers = new Headers(init?.headers)
+  for (const [key, value] of Object.entries(getCustomModelHeaders())) {
+    headers.set(key, value)
+  }
+  const response = await fetch(input, { ...init, headers })
   if (response.status === 401 && generation === authGeneration && !init?.signal?.aborted) unauthorizedHandler?.()
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => undefined)
@@ -234,7 +240,12 @@ export const agentApi = {
   }),
   chat: (request: AgentChatRequest) => apiRequest<AgentChatResponse>('/api/agent/chat', {
     method: 'POST',
+    headers: getCustomModelHeaders(),
     body: JSON.stringify(request),
+  }),
+  testModel: (workspaceId: string, config: CustomModelConfig) => apiRequest<{ ok: true; latencyMs: number; model: string }>('/api/agent/model/test', {
+    method: 'POST',
+    body: JSON.stringify({ workspaceId, ...config }),
   }),
 }
 

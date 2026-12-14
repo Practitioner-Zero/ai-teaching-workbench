@@ -64,10 +64,92 @@ const userMessages: Record<string, string> = {
   AGENT_STUDENT_RECEIPT_UNAVAILABLE: '暂时无法核对学生新增结果，请稍后继续排课。',
   AGENT_CANDIDATE_NOT_FOUND: '这项待确认操作已找不到，请重新准备。',
   AGENT_CANDIDATE_NOT_EXECUTABLE: '这项操作已过期或状态已变化，请重新准备。',
-  AGENT_REQUEST_TIMEOUT: '这次处理超时了，请先核对已有结果，再继续安排。',
+  AGENT_REQUEST_TIMEOUT: '这次思考等待时间较长，为避免久等已自动停下；课表与课酬记录未受影响。',
   AGENT_CLARIFICATION_LIMIT: '这项需求已补充多次，请拆成较小的安排后重新发送。',
-  AGENT_QUERY_FAILED: '这次请求没能处理完成，请先核对已有结果，再继续安排。',
-  AGENT_CANCELLED: '已停止本次回复，未执行待确认的操作。',
+  AGENT_BUDGET_EXCEEDED: '这句话包含的安排步骤较多，建议拆成一两句更具体的指令再试。',
+  AGENT_DAILY_LIMIT_REACHED: '今日公开演示体验额度已用完，可明天再试，或在「我的 → 自定义模型 API」填入个人密钥继续使用。',
+  AGENT_MODEL_AUTH_FAILED: '当前自定义模型密钥未通过校验或余额不足，请到「我的 → 自定义模型 API」核对后再试。',
+  AGENT_MODEL_UNAVAILABLE: '模型通道暂时繁忙或网络波动，回复未能完整送达；课表与账单均未改动。',
+  AGENT_QUERY_FAILED: '刚才网络或模型通道出现波动，回复未能完整送达；课表与账单均未改动。',
+  AGENT_CANCELLED: '你已暂停本次回复，课表与课酬账目未发生改动。',
+}
+
+export interface AgentInterruptionExplanation {
+  title: string
+  detail: string
+  tone: 'paused' | 'warn'
+}
+
+export function describeAgentInterruption(
+  code?: string,
+  runState?: 'RUNNING' | 'STOPPING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' | 'NOT_FOUND',
+): AgentInterruptionExplanation {
+  const effectiveCode = code || (runState === 'CANCELLED' || runState === 'NOT_FOUND' ? 'AGENT_CANCELLED' : runState === 'UNKNOWN' ? 'AGENT_RECOVERY_UNAVAILABLE' : undefined)
+  switch (effectiveCode) {
+    case 'AGENT_CANCELLED':
+      return {
+        title: '本次回复已暂停',
+        detail: '你刚刚停止了生成或离开了当前页面，你的课表与课酬账单没有发生任何改动。',
+        tone: 'paused',
+      }
+    case 'AGENT_REQUEST_TIMEOUT':
+      return {
+        title: '思考等待超时，已自动停下',
+        detail: '这次推理耗时较长（可能遇上模型繁忙或网络波动），为免久等已自动中止；课表与课酬记录未受影响。',
+        tone: 'warn',
+      }
+    case 'AGENT_DAILY_LIMIT_REACHED':
+      return {
+        title: '今日体验额度已用完',
+        detail: '公开演示通道今日次数已达上限；可明天继续，或前往「我的 → 自定义模型 API」填入个人密钥不限次使用。',
+        tone: 'warn',
+      }
+    case 'AGENT_MODEL_AUTH_FAILED':
+      return {
+        title: '自定义模型密钥未通过校验',
+        detail: '当前填写的自定义密钥可能有误或额度不足，请前往「我的 → 自定义模型 API」核对后再试。',
+        tone: 'warn',
+      }
+    case 'AGENT_MODEL_UNAVAILABLE':
+      return {
+        title: '模型通道暂时未响应',
+        detail: '刚才网络轻微波动或模型服务正忙，回复未完整送达；课表与账单均未改动，可直接重新生成。',
+        tone: 'warn',
+      }
+    case 'AGENT_RATE_LIMITED':
+    case 'AGENT_CONCURRENCY_LIMITED':
+      return {
+        title: '当前提问较密集，稍缓片刻',
+        detail: '小序正在收尾上一笔课务或通道暂时繁忙，等几秒钟点下方「重新生成」即可。',
+        tone: 'paused',
+      }
+    case 'AGENT_BUDGET_EXCEEDED':
+    case 'AGENT_CLARIFICATION_LIMIT':
+      return {
+        title: '安排事项较多，建议拆分发送',
+        detail: '这句话里包含多项排课或核算步骤，拆成一两句更具体的指令会更稳妥。',
+        tone: 'warn',
+      }
+    case 'AGENT_RECOVERY_UNAVAILABLE':
+    case 'AGENT_CONTROL_UNAVAILABLE':
+      return {
+        title: '连接曾短暂断开，状态待核对',
+        detail: '刚才页面切换或网络断开，未能确认最后一步是否完成；建议先看一眼课表避免重复排课，或直接重新生成。',
+        tone: 'warn',
+      }
+    case 'STREAM_INCOMPLETE':
+      return {
+        title: '回复传输中途断开',
+        detail: '刚才网络连接出现波动，未能收齐完整内容；课表与账单均未自动改动，可直接重新生成。',
+        tone: 'warn',
+      }
+    default:
+      return {
+        title: '回复中途中断',
+        detail: '刚才网络波动或模型通道繁忙导致未能完成回复；你的课表和课酬账目未受影响，可直接重新生成。',
+        tone: 'warn',
+      }
+  }
 }
 
 export function getRequestError(error: unknown) {

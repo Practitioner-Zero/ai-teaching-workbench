@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Coins, Copy, Mic, MicOff, PencilLine, Repeat, RotateCcw, Square, X } from 'lucide-react'
+import { AlertCircle, ArrowUp, ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Coins, Copy, Mic, MicOff, PauseCircle, PencilLine, Repeat, RotateCcw, Sparkles, Square, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi, ApiRequestError } from '../../api/client'
-import { getRequestError } from '../../api/errors'
+import { describeAgentInterruption, getRequestError } from '../../api/errors'
 import type {
   AgentCandidate,
   AgentCandidateStatus,
@@ -136,6 +136,19 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const queryClient = useQueryClient()
   const draftKey = 'teaching-workbench-agent-draft:' + workspaceId + ':' + conversationId
   const retryStorageKey = 'teaching-workbench-agent-retry:' + workspaceId + ':' + conversationId
+  const reasonStorageKey = 'teaching-workbench-agent-reasons:' + workspaceId + ':' + conversationId
+  const [reasonByRequest, setReasonByRequest] = useState<Record<string, string>>(() => readSavedReasons(reasonStorageKey))
+  const [failureCode, setFailureCode] = useState<string>()
+  function recordFailureCode(code: string | undefined, reqId = identity.current?.requestId) {
+    setFailureCode(code)
+    if (!code || !reqId) return
+    setReasonByRequest((current) => {
+      if (current[reqId] === code) return current
+      const next = { ...current, [reqId]: code }
+      try { sessionStorage.setItem(reasonStorageKey, JSON.stringify(next)) } catch { /* Ignore storage limits. */ }
+      return next
+    })
+  }
   const [draft, setDraft] = useState(() => {
     try { return sessionStorage.getItem(draftKey) ?? '' } catch { return '' }
   })
@@ -242,14 +255,19 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
         const failure = new ApiRequestError(part.data.status, { ...part.data, message: '' })
         streamFailure.current = failure
         if (isClarificationRejection(failure, !!request.current?.clarification)) preflightFailure.current = failure
-        else setError(getRequestError(failure).message)
+        else {
+          recordFailureCode(part.data.code)
+          setError(getRequestError(failure).message)
+        }
       }
     },
     onError: (cause) => {
       if (recoveringStream.current || lifecycle.current?.signal.aborted) return
       if (preflightFailure.current) { rejectClarification(); return }
-      setRunState('UNKNOWN')
-      setError(getRequestError(streamFailure.current ?? cause).message)
+      const resolved = getRequestError(streamFailure.current ?? cause)
+      setRunState(resolved.code === 'AGENT_CANCELLED' ? 'CANCELLED' : 'FAILED')
+      recordFailureCode(resolved.code === 'UNKNOWN_ERROR' ? 'AGENT_MODEL_UNAVAILABLE' : resolved.code)
+      setError(resolved.message)
     },
     onFinish: ({ message: reply, isAbort, isError, isDisconnect }) => {
       if (isAbort || recoveringStream.current || lifecycle.current?.signal.aborted) return
@@ -259,13 +277,17 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
         setAcceptedQuestionsForNext(reply)
         setRunState('COMPLETED')
         setError('')
+        setFailureCode(undefined)
         clearSavedRetry()
         refreshConversationList()
       } else {
-        setRunState('UNKNOWN')
-        setError(streamFailure.current
-          ? getRequestError(streamFailure.current).message
-          : '这次回复没有完整送达，已收到的内容已保留。请先核对结果，或中止后重新生成。')
+        const resolved = streamFailure.current ? getRequestError(streamFailure.current) : undefined
+        const nextCode = resolved?.code ?? (isDisconnect ? 'STREAM_INCOMPLETE' : 'AGENT_QUERY_FAILED')
+        setRunState(nextCode === 'AGENT_CANCELLED' ? 'CANCELLED' : 'UNKNOWN')
+        recordFailureCode(nextCode)
+        setError(resolved
+          ? resolved.message
+          : '刚才网络连接出现波动，回复未能完整送达；已收到的内容已保留，可直接重新生成。')
       }
     },
   })
@@ -347,14 +369,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const runStatusMessage = checking
     ? '正在核对刚才的进度…'
     : runState === 'STOPPING'
-      ? '这就停下来…'
+      ? '正在安全停下…'
       : status === 'submitted'
-        ? '收到，翻翻课表看看…'
-        : runState === 'UNKNOWN'
-          ? '刚才那条没确认是否完成，先核对一下，避免重复排课。'
-          : runState === 'CANCELLED'
-            ? '已停下，没动你的课表和账单。'
-            : ''
+        ? '收到，正在翻阅课表与账本…'
+        : ''
 
   function acceptClarification(questionId = request.current?.clarification?.questionId ?? answeredQuestionId()) {
     if (questionId) setAcceptedQuestions((current) => new Set([...current, questionId]))
@@ -514,6 +532,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     } catch { /* Current-tab recovery keeps the same reference. */ }
     pendingQuestion.current = clarification ? { requestId: nextRequestId, questionId: clarification.questionId } : undefined
     setError('')
+    setFailureCode(undefined)
     streamFailure.current = undefined
     preflightFailure.current = undefined
     setRejectedFields([])
@@ -568,14 +587,23 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       }
       const normalizedState = cancel && snapshot.state === 'NOT_FOUND' ? 'CANCELLED' : snapshot.state
       setRunState(normalizedState)
+      if (normalizedState === 'COMPLETED') {
+        setFailureCode(undefined)
+      } else if (snapshot.reasonCode) {
+        recordFailureCode(snapshot.reasonCode, target.requestId)
+      } else if (normalizedState === 'CANCELLED') {
+        recordFailureCode('AGENT_CANCELLED', target.requestId)
+      }
       setResumable(snapshot.resumable === true)
       refreshConversationList()
       setError('')
     } catch (cause) {
       pendingRetryAfterCancel.current = false
       if (!signal?.aborted && !mountedSignal?.aborted && identity.current?.requestId === target.requestId) {
+        const resolved = getRequestError(cause)
         setRunState('UNKNOWN')
-        setError(getRequestError(cause).message)
+        recordFailureCode(resolved.code === 'UNKNOWN_ERROR' ? 'AGENT_RECOVERY_UNAVAILABLE' : resolved.code, target.requestId)
+        setError(resolved.message)
       }
     } finally {
       checkingRef.current = false
@@ -706,9 +734,30 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     [presetCategory],
   )
 
+  const failedHistoryRequestIds = useMemo(
+    () => history.filter((turn) => !turn.response && turn.state === 'FAILED').map((turn) => turn.requestId),
+    [history],
+  )
+  const failedRunQueries = useQueries({
+    queries: failedHistoryRequestIds.map((reqId) => ({
+      queryKey: ['workspace', workspaceId, 'agent-failed-run-reason', conversationId, reqId],
+      queryFn: ({ signal }: { signal: AbortSignal }) => agentApi.status({ workspaceId, conversationId, requestId: reqId }, signal),
+      enabled: !reasonByRequest[reqId],
+      staleTime: Infinity,
+      retry: false,
+    })),
+  })
+  const historicalSnapshots = useMemo(() => {
+    const map = new Map<string, AgentRunSnapshot>()
+    failedHistoryRequestIds.forEach((reqId, idx) => {
+      const data = failedRunQueries[idx]?.data
+      if (data) map.set(reqId, data)
+    })
+    return map
+  }, [failedHistoryRequestIds, failedRunQueries])
+
   const lastMessage = messages[messages.length - 1]
   const showThinkingBubble = (busy || runState === 'STOPPING') && lastMessage?.role === 'user'
-  const showInterruptedNote = !busy && (runState === 'CANCELLED' || runState === 'NOT_FOUND') && lastMessage?.role === 'user'
   const canDirectRetry = !blocked && Boolean(retryTurn?.message) && (runState === 'CANCELLED' || runState === 'FAILED' || runState === 'NOT_FOUND')
 
   const latestCompletedTurn = !blocked && lastMessage?.role === 'assistant' ? messageResult(lastMessage) : undefined
@@ -719,6 +768,14 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     return undefined
   }, [messages])
   const latestUserText = latestUserEntry ? messageText(latestUserEntry) : ''
+  const hasClarificationRejection = Boolean(error) && rejectedFields.length > 0
+  const hasTrailingInterruption = !busy && !checking && !hasClarificationRejection && (
+    Boolean(error)
+    || runState === 'CANCELLED'
+    || runState === 'FAILED'
+    || runState === 'UNKNOWN'
+    || runState === 'NOT_FOUND'
+  )
 
   return (
     <section className="agent-conversation" aria-label="教学助手对话">
@@ -809,20 +866,57 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             const plainText = messageText(entry)
             const isLastAssistant = entry.role === 'assistant' && messageIndex === messages.length - 1
             const isStreaming = busy && isLastAssistant
+            const isIncompleteHistory = entry.id.startsWith('incomplete:')
+            const incompleteReqId = isIncompleteHistory ? entry.id.slice('incomplete:'.length) : undefined
+            const prevUserEntry = messageIndex > 0 && messages[messageIndex - 1]?.role === 'user' ? messages[messageIndex - 1] : undefined
+            const prevUserText = prevUserEntry ? messageText(prevUserEntry) : ''
+            const isPartialInterrupted = entry.role === 'assistant' && !isIncompleteHistory && isLastAssistant && !isStreaming && !result && hasTrailingInterruption
             const isTextSettled = entry.role !== 'assistant' || !animateText || (!isStreaming && (!plainText || finishedTypingIds.has(entry.id)))
-            const canRegenerateCompleted = isLastAssistant && !blocked && Boolean(latestUserText) && candidates.length === 0 && !result?.clarification
+            const canRegenerateCompleted = isLastAssistant && !blocked && Boolean(result) && Boolean(latestUserText) && candidates.length === 0 && !result?.clarification
+            const hasMarkdownTable = plainText.includes('|') && /\|[\s:-]{3,}\|/.test(plainText)
+
+            const turnSnapshot = incompleteReqId ? historicalSnapshots.get(incompleteReqId) : undefined
+            const turnReasonCode = (isLastAssistant && failureCode)
+              || (incompleteReqId ? reasonByRequest[incompleteReqId] ?? turnSnapshot?.reasonCode : undefined)
+            const turnInterruptionState = isLastAssistant && runState ? runState : turnSnapshot?.state
 
             return (
-              <article className="agent-turn" key={entry.id}>
+              <article className={`agent-turn${entry.role === 'user' ? ' is-user-turn' : ' is-assistant-turn'}`} key={entry.id}>
                 {entry.role === 'assistant' && (
                   <div className="agent-turn-meta">
-                    <i className="agent-role-dot" aria-hidden="true" />
-                    <span>小序</span>
-                    {!!candidates.length && <span>· 待确认 {candidates.length} 项</span>}
+                    <span className="agent-avatar-badge" aria-hidden="true">
+                      <Sparkles size={11} strokeWidth={2.3} />
+                    </span>
+                    <span className="agent-role-name">小序</span>
+                    {!!candidates.length && <span className="agent-role-tag">待确认 {candidates.length} 项</span>}
                   </div>
                 )}
 
-                {entry.role === 'user' && editingMessageId === entry.id ? (
+                {isIncompleteHistory ? (
+                  <InterruptedTurnCard
+                    explanation={describeAgentInterruption(turnReasonCode, turnInterruptionState)}
+                    canResume={isLastAssistant && resumable && !busy}
+                    checking={checking}
+                    disabled={blocked && !(isLastAssistant && runState === 'UNKNOWN')}
+                    onResume={() => void recover(false, undefined, true)}
+                    onRetry={
+                      isLastAssistant && runState === 'UNKNOWN' && retryTurn?.message
+                        ? () => void cancelAndRetry()
+                        : isLastAssistant && canDirectRetry
+                          ? () => void retryLastTurn()
+                          : prevUserEntry && prevUserText && !blocked
+                            ? () => void rewindAndAsk(prevUserEntry.id, prevUserText)
+                            : undefined
+                    }
+                    onEdit={
+                      prevUserEntry && prevUserText && !blocked
+                        ? () => startInlineEdit(prevUserEntry.id, prevUserText)
+                        : isLastAssistant && retryTurn?.message && !blocked
+                          ? () => fillComposerWithText(retryTurn.message)
+                          : undefined
+                    }
+                  />
+                ) : entry.role === 'user' && editingMessageId === entry.id ? (
                   <div className="agent-inline-editor">
                     <textarea
                       ref={editInputRef}
@@ -870,22 +964,24 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                   </div>
                 ) : (
                   <>
-                    <div className={'agent-message ' + (entry.role === 'user' ? 'user' : 'assistant')}>
-                      {entry.parts.map((part, index) => (
-                        part.type === 'text' ? (
-                          <TypewriterMarkdown
-                            key={index}
-                            text={part.text}
-                            animate={animateText}
-                            streaming={isStreaming}
-                            onStart={animateText ? () => markTypingActive(entry.id) : undefined}
-                            onComplete={animateText ? () => markTypingDone(entry.id) : undefined}
-                          />
-                        ) : null
-                      ))}
-                    </div>
+                    {plainText && (
+                      <div className={`agent-message ${entry.role === 'user' ? 'user' : 'assistant'}${hasMarkdownTable ? ' has-table' : ''}`}>
+                        {entry.parts.map((part, index) => (
+                          part.type === 'text' ? (
+                            <TypewriterMarkdown
+                              key={index}
+                              text={part.text}
+                              animate={animateText}
+                              streaming={isStreaming}
+                              onStart={animateText ? () => markTypingActive(entry.id) : undefined}
+                              onComplete={animateText ? () => markTypingDone(entry.id) : undefined}
+                            />
+                          ) : null
+                        ))}
+                      </div>
+                    )}
 
-                    {plainText && isTextSettled && (
+                    {plainText && isTextSettled && !isPartialInterrupted && (
                       <div className={`agent-bubble-tools${entry.role === 'user' ? ' is-user' : ''}`}>
                         {entry.role === 'user' ? (
                           <button
@@ -894,8 +990,8 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                             disabled={blocked}
                             onClick={() => startInlineEdit(entry.id, plainText)}
                           >
-                            <PencilLine size={12} aria-hidden="true" />
-                            <span>改写重发</span>
+                            <PencilLine size={11.5} aria-hidden="true" />
+                            <span>改写</span>
                           </button>
                         ) : (
                           <>
@@ -904,7 +1000,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                               className="agent-tool-chip"
                               onClick={() => void copyMessage(entry.id, plainText)}
                             >
-                              {copiedId === entry.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                              {copiedId === entry.id ? <Check size={11.5} aria-hidden="true" /> : <Copy size={11.5} aria-hidden="true" />}
                               <span>{copiedId === entry.id ? '已复制' : '复制'}</span>
                             </button>
                             {canRegenerateCompleted && latestUserEntry && (
@@ -913,13 +1009,40 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                                 className="agent-tool-chip"
                                 onClick={() => void rewindAndAsk(latestUserEntry.id, latestUserText)}
                               >
-                                <RotateCcw size={12} aria-hidden="true" />
+                                <RotateCcw size={11.5} aria-hidden="true" />
                                 <span>重新回答</span>
                               </button>
                             )}
                           </>
                         )}
                       </div>
+                    )}
+
+                    {isPartialInterrupted && (
+                      <InterruptedTurnCard
+                        partial
+                        explanation={describeAgentInterruption(failureCode, runState)}
+                        canResume={resumable && !busy}
+                        checking={checking}
+                        disabled={checking}
+                        onResume={() => void recover(false, undefined, true)}
+                        onRetry={
+                          runState === 'UNKNOWN' && retryTurn?.message
+                            ? () => void cancelAndRetry()
+                            : canDirectRetry
+                              ? () => void retryLastTurn()
+                              : latestUserEntry && latestUserText && !blocked
+                                ? () => void rewindAndAsk(latestUserEntry.id, latestUserText)
+                                : undefined
+                        }
+                        onEdit={
+                          latestUserEntry && latestUserText && !blocked
+                            ? () => startInlineEdit(latestUserEntry.id, latestUserText)
+                            : retryTurn?.message && !blocked
+                              ? () => fillComposerWithText(retryTurn.message)
+                              : undefined
+                        }
+                      />
                     )}
                   </>
                 )}
@@ -980,58 +1103,60 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
           })}
 
           {showThinkingBubble && (
-            <div className="agent-thinking-card" role="status">
-              <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span>{runState === 'STOPPING' ? '这就停下来…' : '翻翻课表和账本，马上回你…'}</span>
-            </div>
+            <article className="agent-turn is-assistant-turn" role="status">
+              <div className="agent-turn-meta">
+                <span className="agent-avatar-badge" aria-hidden="true">
+                  <Sparkles size={11} strokeWidth={2.3} />
+                </span>
+                <span className="agent-role-name">小序</span>
+              </div>
+              <div className="agent-thinking-card">
+                <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+                <span>{runState === 'STOPPING' ? '正在安全停下…' : '正在翻阅课表与账本…'}</span>
+              </div>
+            </article>
           )}
 
-          {showInterruptedNote && (
-            <div className="agent-interrupted-note" role="status">
-              刚刚停下来了，没有动你的课表和账单。点一下就能重新生成，或者改改再发。
-            </div>
+          {hasTrailingInterruption && lastMessage?.role !== 'assistant' && (
+            <article className="agent-turn is-assistant-turn">
+              <div className="agent-turn-meta">
+                <span className="agent-avatar-badge" aria-hidden="true">
+                  <Sparkles size={11} strokeWidth={2.3} />
+                </span>
+                <span className="agent-role-name">小序</span>
+              </div>
+              <InterruptedTurnCard
+                explanation={describeAgentInterruption(failureCode, runState)}
+                canResume={resumable && !busy}
+                checking={checking}
+                disabled={checking}
+                onResume={() => void recover(false, undefined, true)}
+                onRetry={
+                  runState === 'UNKNOWN' && retryTurn?.message
+                    ? () => void cancelAndRetry()
+                    : canDirectRetry
+                      ? () => void retryLastTurn()
+                      : latestUserEntry && latestUserText && !blocked
+                        ? () => void rewindAndAsk(latestUserEntry.id, latestUserText)
+                        : undefined
+                }
+                onEdit={
+                  latestUserEntry && latestUserText && !blocked
+                    ? () => startInlineEdit(latestUserEntry.id, latestUserText)
+                    : retryTurn?.message && !blocked
+                      ? () => fillComposerWithText(retryTurn.message)
+                      : undefined
+                }
+              />
+            </article>
           )}
 
-          {error && (
+          {hasClarificationRejection && (
             <div className="agent-message error" role="alert">
-              <b>这次没有完整完成</b>
+              <b>还有信息待补充</b>
               <span>{error}</span>
             </div>
           )}
-
-          {(canDirectRetry || (resumable && !busy) || (runState === 'UNKNOWN' && !busy && Boolean(retryTurn?.message))) ? (
-            <div className="agent-recovery-bar" aria-label="对话重试">
-              <span>
-                {runState === 'UNKNOWN'
-                  ? '刚才的处理状态未返回，可直接重新生成或修改后再发'
-                  : runState === 'CANCELLED' || runState === 'NOT_FOUND'
-                    ? '本次回复已中断，可覆盖重生成或修改后再发'
-                    : '处理未完成，可覆盖重生成或修改后再发'}
-              </span>
-              <div className="agent-recovery-actions">
-                {resumable && !busy && (
-                  <button className="primary-button" type="button" disabled={checking} onClick={() => void recover(false, undefined, true)}>
-                    从上次进度继续
-                  </button>
-                )}
-                {runState === 'UNKNOWN' && !busy && retryTurn?.message && (
-                  <button className="primary-button" type="button" disabled={checking} onClick={() => void cancelAndRetry()}>
-                    <RotateCcw size={14} aria-hidden="true" />重新生成
-                  </button>
-                )}
-                {canDirectRetry && (
-                  <>
-                    <button className="primary-button" type="button" onClick={() => void retryLastTurn()}>
-                      <RotateCcw size={14} aria-hidden="true" />重新生成
-                    </button>
-                    <button className="secondary-button" type="button" onClick={() => fillComposerWithText(retryTurn!.message)}>
-                      <PencilLine size={14} aria-hidden="true" />编辑重发
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          ) : null}
 
           {latestCompletedTurn && !latestCompletedTurn.clarification && !busy && (!lastMessage || initialMessageIds.has(lastMessage.id) || finishedTypingIds.has(lastMessage.id)) && (
             <div className="agent-post-reveal">
@@ -1095,17 +1220,19 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
         <form className={`agent-input-bar${voice.listening ? ' is-listening' : ''}`} onSubmit={(event) => { if (voice.listening) void voice.stop(); submit(event) }}>
           <textarea
             ref={composer}
+            className={draft.includes('\n') || draft.length > 18 ? 'is-multiline' : undefined}
             aria-label="告诉小序你的需求"
             value={draft}
             maxLength={1000}
             rows={1}
             enterKeyHint="send"
-            placeholder={voice.listening ? '正在录音，说完点麦克风转文字…' : voice.transcribing ? '正在离线识别语音…' : '像发微信一样说：明天 7 点给小明排数学…'}
+            placeholder={voice.listening ? '正在倾听，说完轻点麦克风…' : voice.transcribing ? '正在本地转写语音…' : '交代排课、记课，或问本月课酬…'}
             onChange={(event) => {
               if (voice.voiceError) voice.clearVoiceError()
-              setDraft(event.target.value)
+              const nextValue = event.target.value
+              setDraft(nextValue)
               event.currentTarget.style.height = 'auto'
-              event.currentTarget.style.height = Math.min(event.currentTarget.scrollHeight, 120) + 'px'
+              event.currentTarget.style.height = (nextValue ? Math.min(event.currentTarget.scrollHeight, 120) + 'px' : '')
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1122,7 +1249,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
               aria-label="清空输入"
               onClick={() => { if (voice.listening) void voice.stop(); setDraft('') }}
             >
-              <X size={14} aria-hidden="true" />
+              <X size={13} aria-hidden="true" />
             </button>
           )}
           {!busy && !unresolved && (
@@ -1140,16 +1267,24 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
           )}
           {busy || unresolved ? (
             <button
-              className="secondary-button"
+              className="agent-stop-btn"
               type="button"
               disabled={checking || runState === 'STOPPING'}
+              aria-label="停止回复"
               onClick={() => void recover(true)}
             >
-              <Square size={12} aria-hidden="true" />停止回复
+              <Square size={10} fill="currentColor" aria-hidden="true" />
+              <span>停止</span>
             </button>
           ) : (
-            <button className="primary-button" type="submit" disabled={blocked || !draft.trim()}>
-              发送
+            <button
+              className={`agent-send-btn${draft.trim() && !blocked ? ' is-ready' : ''}`}
+              type="submit"
+              aria-label="发送"
+              title="发送"
+              disabled={blocked || !draft.trim()}
+            >
+              <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
             </button>
           )}
         </form>
@@ -1418,6 +1553,73 @@ function readSavedRetry(key: string): SavedRetryTurn | undefined {
   } catch { /* Ignore invalid retry draft. */ }
 }
 
+function InterruptedTurnCard({
+  explanation,
+  partial = false,
+  canResume = false,
+  checking = false,
+  disabled = false,
+  onResume,
+  onRetry,
+  onEdit,
+}: {
+  explanation: ReturnType<typeof describeAgentInterruption>
+  partial?: boolean
+  canResume?: boolean
+  checking?: boolean
+  disabled?: boolean
+  onResume?: () => void
+  onRetry?: () => void
+  onEdit?: () => void
+}) {
+  return (
+    <div className={`agent-interrupted-card is-${explanation.tone}${partial ? ' is-partial' : ''}`} role="status">
+      <div className="agent-interrupted-head">
+        <span className="agent-interrupted-icon" aria-hidden="true">
+          {explanation.tone === 'paused' ? <PauseCircle size={15} strokeWidth={2.2} /> : <AlertCircle size={15} strokeWidth={2.2} />}
+        </span>
+        <b>{explanation.title}</b>
+      </div>
+      <p>{explanation.detail}</p>
+      {(canResume || onRetry || onEdit) && (
+        <div className="agent-interrupted-actions">
+          {canResume && onResume && (
+            <button className="agent-interrupted-btn is-primary" type="button" disabled={checking} onClick={onResume}>
+              从上次进度继续
+            </button>
+          )}
+          {onRetry && (
+            <button className="agent-interrupted-btn is-primary" type="button" disabled={disabled} onClick={onRetry}>
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>重新生成</span>
+            </button>
+          )}
+          {onEdit && (
+            <button className="agent-interrupted-btn" type="button" disabled={disabled} onClick={onEdit}>
+              <PencilLine size={13} aria-hidden="true" />
+              <span>改写提问</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function readSavedReasons(key: string): Record<string, string> {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Record<string, unknown> | null
+    if (!raw || typeof raw !== 'object') return {}
+    const clean: Record<string, string> = {}
+    for (const [reqId, code] of Object.entries(raw)) {
+      if (typeof code === 'string' && code.length <= 64) clean[reqId] = code
+    }
+    return clean
+  } catch {
+    return {}
+  }
+}
+
 function pickRunIdentity(identity: AgentRunIdentity): AgentRunIdentity {
   return { workspaceId: identity.workspaceId, conversationId: identity.conversationId, requestId: identity.requestId }
 }
@@ -1425,20 +1627,23 @@ function pickRunIdentity(identity: AgentRunIdentity): AgentRunIdentity {
 function historyMessages(history: AgentHistoryTurn[]): ChatMessage[] {
   return [...history].reverse().flatMap((turn): ChatMessage[] => [
     { id: 'user:' + turn.requestId, role: 'user', parts: [{ type: 'text', text: turn.message || '这条提问暂时无法显示。' }] },
-    {
-      id: 'recovered:' + turn.requestId,
-      role: 'assistant',
-      parts: turn.response
-        ? [{ type: 'text', text: turn.response.answer }, { type: 'data-result', data: turn.response }]
-        : [{
-          type: 'text',
-          text: turn.state === 'RUNNING'
-            ? '这条需求的结果还需要核对。'
-            : turn.state === 'FAILED'
-              ? '这次处理没有完成，你可以点击重新生成或调整提问后再试。'
-              : '这次回复暂时无法找回，课程安排请以工作台记录为准。',
-        }],
-    },
+    turn.response
+      ? {
+          id: 'recovered:' + turn.requestId,
+          role: 'assistant',
+          parts: [{ type: 'text', text: turn.response.answer }, { type: 'data-result', data: turn.response }],
+        }
+      : turn.state === 'RUNNING'
+        ? {
+            id: 'recovered:' + turn.requestId,
+            role: 'assistant',
+            parts: [{ type: 'text', text: '正在核对这条安排的处理进度…' }],
+          }
+        : {
+            id: 'incomplete:' + turn.requestId,
+            role: 'assistant',
+            parts: [],
+          },
   ])
 }
 
