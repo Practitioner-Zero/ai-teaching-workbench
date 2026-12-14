@@ -28,6 +28,7 @@ import { LessonDetailSheet } from '../lessons/LessonDetailSheet'
 import { isCalendarDate } from '../../lib/navigationDate'
 import { getLessonStage } from '../../lib/lessonPresentation'
 import { useNow } from '../../lib/useNow'
+import { WeekTimetableGrid, type WeekDisplayStyle } from './WeekTimetableGrid'
 
 type CalendarMode = 'day' | 'week' | 'month'
 
@@ -166,8 +167,31 @@ function DayView({ lessons, selectedDate, timeZone, selectionMode, selectedIds, 
 }
 
 function WeekView({ startDate, selectedDate, grouped, timeZone, selectionMode, selectedIds, onToggleSelection, onSelect, onConfirm, onEdit, onCancel, onEndRecurring, onOpenDetails }: { startDate: string; selectedDate: string; grouped: Map<string, LessonView[]>; timeZone: string; selectionMode: boolean; selectedIds: string[]; onToggleSelection: (lesson: LessonView) => void; onSelect: (date: string) => void; onConfirm: (lesson: LessonView) => void; onEdit: (lesson: LessonView) => void; onCancel: (lesson: LessonView) => void; onEndRecurring: (lesson: LessonView) => void; onOpenDetails: (lesson: LessonView) => void }) {
+  const [displayStyle, setDisplayStyle] = useState<WeekDisplayStyle>('grid')
   const dates = Array.from({ length: 7 }, (_, index) => addDays(startDate, index))
-  return <section className="week-ledger"><div className="week-strip">{dates.map((date) => <button className={date === selectedDate ? 'active' : ''} type="button" key={date} onClick={() => onSelect(date)}><span>{weekdayShort(date)}</span><b>{dayNumber(date)}</b><i>{(grouped.get(date) ?? []).filter((lesson) => lesson.status !== 'CANCELLED').length || ''}</i></button>)}</div><div className="week-day-list">{dates.map((date) => { const lessons = grouped.get(date) ?? []; if (lessons.length === 0) return null; return <article className="week-day-group" key={date}><header><div><span>{weekdayShort(date)}</span><b>{date.slice(5).replace('-', '.')}</b></div><small>{lessons.length} 节</small></header><div className="calendar-lesson-list compact-list">{lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={timeZone} selectionMode={selectionMode} selected={selectedIds.includes(lesson.id)} onToggleSelection={onToggleSelection} onConfirm={onConfirm} onEdit={onEdit} onCancel={onCancel} onEndRecurring={onEndRecurring} onOpenDetails={onOpenDetails} key={lesson.id} />)}</div></article> })}{grouped.size === 0 && <EmptyState title="这周课表还是空的" description="点上方排单次课，或者用周期排课把每周固定课一次排齐。" />}</div></section>
+  return (
+    <section className="week-ledger">
+      <WeekTimetableGrid
+        startDate={startDate}
+        selectedDate={selectedDate}
+        grouped={grouped}
+        timeZone={timeZone}
+        displayStyle={displayStyle}
+        onDisplayStyleChange={setDisplayStyle}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        onToggleSelection={onToggleSelection}
+        onSelectDate={onSelect}
+        onOpenDetails={onOpenDetails}
+      />
+      {displayStyle === 'list' && (
+        <>
+          <div className="week-strip">{dates.map((date) => <button className={date === selectedDate ? 'active' : ''} type="button" key={date} onClick={() => onSelect(date)}><span>{weekdayShort(date)}</span><b>{dayNumber(date)}</b><i>{(grouped.get(date) ?? []).filter((lesson) => lesson.status !== 'CANCELLED').length || ''}</i></button>)}</div>
+          <div className="week-day-list">{dates.map((date) => { const lessons = grouped.get(date) ?? []; if (lessons.length === 0) return null; return <article className="week-day-group" key={date}><header><div><span>{weekdayShort(date)}</span><b>{date.slice(5).replace('-', '.')}</b></div><small>{lessons.length} 节</small></header><div className="calendar-lesson-list compact-list">{lessons.map((lesson) => <LessonCard lesson={lesson} timeZone={timeZone} selectionMode={selectionMode} selected={selectedIds.includes(lesson.id)} onToggleSelection={onToggleSelection} onConfirm={onConfirm} onEdit={onEdit} onCancel={onCancel} onEndRecurring={onEndRecurring} onOpenDetails={onOpenDetails} key={lesson.id} />)}</div></article> })}{grouped.size === 0 && <EmptyState title="这周课表还是空的" description="点上方排单次课，或者用周期排课把每周固定课一次排齐。" />}</div>
+        </>
+      )}
+    </section>
+  )
 }
 
 function MonthView({ selectedDate, grouped, timeZone, weekStartsOn, selectionMode, selectedIds, onToggleSelection, onSelect, onOpenDay, onConfirm, onEdit, onCancel, onEndRecurring, onOpenDetails, onCreate }: { selectedDate: string; grouped: Map<string, LessonView[]>; timeZone: string; weekStartsOn: number; selectionMode: boolean; selectedIds: string[]; onToggleSelection: (lesson: LessonView) => void; onSelect: (date: string) => void; onOpenDay: () => void; onConfirm: (lesson: LessonView) => void; onEdit: (lesson: LessonView) => void; onCancel: (lesson: LessonView) => void; onEndRecurring: (lesson: LessonView) => void; onOpenDetails: (lesson: LessonView) => void; onCreate: () => void }) {

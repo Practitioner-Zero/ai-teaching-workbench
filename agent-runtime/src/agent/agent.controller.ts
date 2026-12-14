@@ -2,7 +2,19 @@ import { Body, Controller, Get, Inject, Post, Headers, Res } from '@nestjs/commo
 import { AgentService } from './agent.service.js';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
-import { encodeSse, type UIStreamChunk } from './stream-contract.js';
+import { customModelConfigSchema, encodeSse, type CustomModelConfig, type UIStreamChunk } from './stream-contract.js';
+
+function parseCustomModelHeaders(headers: { baseUrl?: string; model?: string; apiKey?: string }): { config?: CustomModelConfig; error?: string } {
+  const baseUrl = headers.baseUrl?.trim() ?? '';
+  const model = headers.model?.trim() ?? '';
+  const apiKey = headers.apiKey?.trim() ?? '';
+  if (!baseUrl && !model && !apiKey) return {};
+  const parsed = customModelConfigSchema.safeParse({ baseUrl, model, apiKey });
+  if (!parsed.success) {
+    return { error: '自定义模型配置不完整或格式不正确，请检查 Base URL、模型名称与 API Key。' };
+  }
+  return { config: parsed.data };
+}
 
 /**
  * NestJS + Fastify 宿主模块。HTTP 框架只负责协议适配，业务由 AgentService 处理。
@@ -27,8 +39,15 @@ export class AgentController {
     @Body() body: unknown,
     @Headers('x-requested-with') requestedWith: string | undefined,
     @Headers('cookie') cookie: string | undefined,
+    @Headers('x-custom-llm-base-url') customBaseUrl: string | undefined,
+    @Headers('x-custom-llm-model') customModelName: string | undefined,
+    @Headers('x-custom-llm-api-key') customApiKey: string | undefined,
     @Res() response: any,
   ) {
+    const customModelResult = parseCustomModelHeaders({ baseUrl: customBaseUrl, model: customModelName, apiKey: customApiKey });
+    if (customModelResult.error) {
+      return response.code(400).send({ code: 'INVALID_CUSTOM_MODEL_CONFIG', message: customModelResult.error, traceId: crypto.randomUUID() });
+    }
     const controller = new AbortController();
     const output = new PassThrough({ highWaterMark: 32 * 1024 });
     const textId = crypto.randomUUID();
@@ -43,6 +62,7 @@ export class AgentController {
     try {
       const result = await this.agentService.handleChat(body, { requestedWith, cookie }, {
         signal: controller.signal,
+        customModel: customModelResult.config,
         onStart: () => {
           started = true;
           response.code(200).headers({
@@ -84,9 +104,27 @@ export class AgentController {
     @Body() body: unknown,
     @Headers("x-requested-with") requestedWith: string | undefined,
     @Headers("cookie") cookie: string | undefined,
+    @Headers('x-custom-llm-base-url') customBaseUrl: string | undefined,
+    @Headers('x-custom-llm-model') customModelName: string | undefined,
+    @Headers('x-custom-llm-api-key') customApiKey: string | undefined,
     @Res() response: any,
   ) {
-    const result = await this.agentService.handleChat(body, { requestedWith, cookie });
+    const customModelResult = parseCustomModelHeaders({ baseUrl: customBaseUrl, model: customModelName, apiKey: customApiKey });
+    if (customModelResult.error) {
+      return response.code(400).send({ code: 'INVALID_CUSTOM_MODEL_CONFIG', message: customModelResult.error, traceId: crypto.randomUUID() });
+    }
+    const result = await this.agentService.handleChat(body, { requestedWith, cookie }, { customModel: customModelResult.config });
+    return response.code(result.status).send(result.body);
+  }
+
+  @Post('api/agent/model/test')
+  async testModel(
+    @Body() body: unknown,
+    @Headers('x-requested-with') requestedWith: string | undefined,
+    @Headers('cookie') cookie: string | undefined,
+    @Res() response: any,
+  ) {
+    const result = await this.agentService.handleModelTest(body, { requestedWith, cookie });
     return response.code(result.status).send(result.body);
   }
 

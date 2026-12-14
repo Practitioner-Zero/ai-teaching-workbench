@@ -1,0 +1,214 @@
+import { Check, Grid2x2, List } from 'lucide-react'
+import type { LessonView } from '../../api/types'
+import { addDays, dateKeyInTimeZone, dayNumber, formatTime, weekdayShort } from '../../lib/format'
+
+const HOUR_HEIGHT = 44
+
+function parseMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number)
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0)
+}
+
+// Narrow columns: keep the last two characters (高中数学 -> 数学) like a campus timetable.
+function shortSubject(name: string): string {
+  const chars = Array.from(name.trim())
+  return chars.length > 3 ? chars.slice(-2).join('') : name.trim()
+}
+
+export type WeekDisplayStyle = 'grid' | 'list'
+
+export function WeekTimetableGrid({
+  startDate,
+  selectedDate,
+  grouped,
+  timeZone,
+  displayStyle,
+  onDisplayStyleChange,
+  selectionMode,
+  selectedIds,
+  onToggleSelection,
+  onSelectDate,
+  onOpenDetails,
+}: {
+  startDate: string
+  selectedDate: string
+  grouped: Map<string, LessonView[]>
+  timeZone: string
+  displayStyle: WeekDisplayStyle
+  onDisplayStyleChange: (next: WeekDisplayStyle) => void
+  selectionMode: boolean
+  selectedIds: string[]
+  onToggleSelection: (lesson: LessonView) => void
+  onSelectDate: (date: string) => void
+  onOpenDetails: (lesson: LessonView) => void
+}) {
+  const dates = Array.from({ length: 7 }, (_, index) => addDays(startDate, index))
+  const todayKey = dateKeyInTimeZone(new Date(), timeZone)
+  const nowMinutes = parseMinutes(formatTime(new Date().toISOString(), timeZone))
+
+  // Collect all non-cancelled lessons across the 7 days to compute visible hour bounds
+  const activeByDate = dates.map((date) =>
+    (grouped.get(date) ?? []).filter((lesson) => lesson.status !== 'CANCELLED'),
+  )
+  const allActive = activeByDate.flat()
+
+  let startHour = 8
+  let endHour = 21 // inclusive last slot -> displays 08:00..22:00
+  for (const lesson of allActive) {
+    const startMin = parseMinutes(formatTime(lesson.plannedStartAt, timeZone))
+    const endMin = startMin + (lesson.plannedDurationMinutes || 60)
+    const sH = Math.floor(startMin / 60)
+    const eH = Math.min(23, Math.ceil(endMin / 60) - 1)
+    if (sH < startHour) startHour = Math.max(6, sH)
+    if (eH > endHour) endHour = Math.min(23, eH)
+  }
+
+  const hours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i)
+  const gridHeight = hours.length * HOUR_HEIGHT
+  const monthLabel = `${Number(startDate.slice(5, 7))}月`
+
+  return (
+    <section className="week-timetable-card" aria-label="本周课程表">
+      <div className="week-timetable-head">
+        <div className="week-timetable-title">
+          <span>WEEK TIMETABLE</span>
+          <div className="week-timetable-legend">
+            <h2>本周课程表</h2>
+            <i className="legend-dot is-oto">一对一</i>
+            <i className="legend-dot is-group">班课</i>
+          </div>
+        </div>
+        <div className="week-style-switch" role="group" aria-label="周课表展示方式">
+          <button
+            type="button"
+            className={displayStyle === 'grid' ? 'is-active' : ''}
+            onClick={() => onDisplayStyleChange('grid')}
+          >
+            <Grid2x2 size={13} aria-hidden="true" />
+            课表
+          </button>
+          <button
+            type="button"
+            className={displayStyle === 'list' ? 'is-active' : ''}
+            onClick={() => onDisplayStyleChange('list')}
+          >
+            <List size={13} aria-hidden="true" />
+            列表
+          </button>
+        </div>
+      </div>
+
+      {displayStyle === 'grid' && (
+        <div className="week-timetable-scroll">
+          <div className="week-timetable-header-row">
+            <div className="week-timetable-corner">{monthLabel}</div>
+            {dates.map((date, idx) => {
+              const count = activeByDate[idx].length
+              const isSelected = date === selectedDate
+              const isToday = date === todayKey
+              return (
+                <button
+                  key={date}
+                  type="button"
+                  className={`week-timetable-day-col-head ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''}`}
+                  onClick={() => onSelectDate(date)}
+                >
+                  <span>{weekdayShort(date).replace('周', '')}</span>
+                  <b>{dayNumber(date)}</b>
+                  {count > 0 && <em aria-label={`${count}节课`} />}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="week-timetable-body" style={{ height: gridHeight }}>
+            {/* Left time labels */}
+            <div className="week-timetable-axis">
+              {hours.map((hour) => (
+                <div key={hour} className="week-timetable-axis-cell" style={{ height: HOUR_HEIGHT }}>
+                  <span>{String(hour).padStart(2, '0')}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* 7 day columns */}
+            <div className="week-timetable-columns">
+              {/* Background horizontal hour lines */}
+              <div className="week-timetable-hlines" aria-hidden="true">
+                {hours.map((hour) => (
+                  <div key={hour} style={{ height: HOUR_HEIGHT }} />
+                ))}
+              </div>
+
+              {dates.map((date, idx) => {
+                const dayLessons = activeByDate[idx]
+                const isSelected = date === selectedDate
+                const isToday = date === todayKey
+                const nowTop =
+                  isToday && nowMinutes >= startHour * 60 && nowMinutes <= (endHour + 1) * 60
+                    ? ((nowMinutes - startHour * 60) / 60) * HOUR_HEIGHT
+                    : null
+
+                return (
+                  <div
+                    key={date}
+                    className={`week-timetable-col ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => onSelectDate(date)}
+                  >
+                    {nowTop !== null && (
+                      <div className="week-timetable-now-line" style={{ top: nowTop }} aria-hidden="true" />
+                    )}
+
+                    {dayLessons.map((lesson) => {
+                      const timeText = formatTime(lesson.plannedStartAt, timeZone)
+                      const startMin = parseMinutes(timeText)
+                      const durationMin = Math.max(30, lesson.plannedDurationMinutes || 60)
+                      const top = Math.max(0, ((startMin - startHour * 60) / 60) * HOUR_HEIGHT)
+                      const height = Math.max(28, (durationMin / 60) * HOUR_HEIGHT - 3)
+                      const isGroup = lesson.lessonType === 'GROUP'
+                      const isConfirmed = lesson.status === 'CONFIRMED'
+                      const isPicked = selectionMode && selectedIds.includes(lesson.id)
+                      const studentText = isGroup
+                        ? `${lesson.participants.length}人班`
+                        : lesson.participants[0]?.displayName ?? ''
+
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          className={`week-timetable-block ${isGroup ? 'is-group' : 'is-oto'} ${isConfirmed ? 'is-confirmed' : ''} ${isPicked ? 'is-picked' : ''}`}
+                          style={{ top, height }}
+                          title={`${timeText} ${lesson.subject.name} · ${lesson.participants.map((s) => s.displayName).join('、')}`}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (selectionMode) onToggleSelection(lesson)
+                            else onOpenDetails(lesson)
+                          }}
+                        >
+                          <small className="wt-time">{timeText}</small>
+                          <strong className="wt-subject">{shortSubject(lesson.subject.name)}</strong>
+                          {height >= 50 && studentText && <span className="wt-student">{studentText}</span>}
+                          {isConfirmed && (
+                            <i className="wt-check" aria-label="已记录">
+                              <Check size={9} strokeWidth={3} aria-hidden="true" />
+                            </i>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+
+              {allActive.length === 0 && (
+                <div className="week-timetable-empty-pill" role="status">
+                  本周暂无排课 · 点上方「排一节课」或下方「周期排课」
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

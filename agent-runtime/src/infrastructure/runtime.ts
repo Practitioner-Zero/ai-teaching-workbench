@@ -119,6 +119,27 @@ const serviceOptions: AgentServiceOptions = {
     }
     return res.json() as Promise<{ text: string; durationSec: number; elapsedMs: number; model?: string }>;
   },
+  testModel: async (config, signal) => {
+    const startedAt = Date.now();
+    const probeSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
+    try {
+      const probeModel = createModelFactory(config)('agent');
+      await probeModel.invoke([{ role: 'user', content: 'ping' }], { signal: probeSignal });
+      return { ok: true as const, latencyMs: Date.now() - startedAt, model: config.model };
+    } catch (error) {
+      const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : 0;
+      if (status === 401 || status === 403) {
+        throw new Error('API Key 认证失败（401/403），请检查密钥是否正确或余额是否充足。');
+      }
+      if (status === 404) {
+        throw new Error('接口地址或模型名称不存在（404），请检查 Base URL（通常以 /v1 结尾）和模型名。');
+      }
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        throw new Error('连接超时（15 秒），请检查网络或 Base URL 是否可达。');
+      }
+      throw new Error('模型服务调用失败，请检查 Base URL、模型名称、API Key 及账号余额。');
+    }
+  },
   readCreatedStudent: async (workspaceId, candidateId) => {
     const receipt = z.object({ id: z.string().uuid(), kind: z.literal('CATALOG'),
       status: z.enum(['READY_FOR_CONFIRMATION', 'EXECUTING', 'EXECUTED', 'EXPIRED']), createdStudentId: z.string().uuid().nullish(),
@@ -130,17 +151,19 @@ const serviceOptions: AgentServiceOptions = {
   },
   compactMemory: async (memory, turns, input, traceId, control) => {
     const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(control.signal ? [control.signal] : [])]);
+    const activeCreateModel = control.customModel ? createModelFactory(control.customModel) : createModel;
+    const activeModelName = control.customModel?.model ?? configuration.model;
     const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId,
-      model: configuration.model, signal, log: logEvent, persistence: control.budgetPersistence });
+      model: activeModelName, signal, log: logEvent, persistence: control.budgetPersistence });
     return compactConversationMemory(memory, turns, async source => {
-      const summary = await runtime.invoke('summary', () => structuredModel(createModel('guard'), memorySummaryRawSchema, 'teaching_memory_summary', normalizeMemorySummary).invoke([
+      const summary = await runtime.invoke('summary', () => structuredModel(activeCreateModel('guard'), memorySummaryRawSchema, 'teaching_memory_summary', normalizeMemorySummary).invoke([
         { role: 'system', content: MEMORY_SUMMARY_PROMPT }, { role: 'user', content: JSON.stringify(source) },
       ], { signal }));
       return { summary, ...modelUsage(summary) };
     });
   },
   invokeAgent: async (input, memory, traceId, cookie, control) => backend.withCookie(cookie, async () => {
-    const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(control?.signal ? [control.signal] : [])]);
+    const signal = AbortSignal.any([AbortSignal.timeout(95_000), ...(control?.signal ? [control.signal] : [])]);
     return backend.withSignal(signal, async () => {
     if (input.clarificationAnswers?.length) {
       const catalog = await loadWorkspaceCatalog(input.workspaceId);
@@ -157,8 +180,13 @@ const serviceOptions: AgentServiceOptions = {
         return fast;
       }
     }
-    const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId, model: configuration.model, signal, log: logEvent, persistence: control?.budgetPersistence });
-    const domainGuard = createDomainGuard(createModel('guard'));
+    const activeCreateModel = control?.customModel ? createModelFactory(control.customModel) : createModel;
+    const activeModelName = control?.customModel?.model ?? configuration.model;
+    const activeCreateTeachingQueryAgent = control?.customModel
+      ? createTeachingAgentFactory({ ...data, backendRequest, ruleRetriever, requestSignal: backend.signal, createModel: activeCreateModel })
+      : createTeachingQueryAgent;
+    const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId, model: activeModelName, signal, log: logEvent, persistence: control?.budgetPersistence });
+    const domainGuard = createDomainGuard(activeCreateModel('guard'));
     return runScopedTeachingRequest({
       message: input.message,
       classify: async () => {
@@ -173,7 +201,7 @@ const serviceOptions: AgentServiceOptions = {
       invoke: async (scopedMessage, requests) => {
         let checkpoint: CoordinatorCheckpoint | undefined = control?.coordinatorPersistence?.checkpoint;
         const execute = async (task: string, role: WorkerRole | undefined, persistence?: import('../orchestration/teaching-graph.js').GraphPersistence) => {
-          const agent = await createTeachingQueryAgent(input.workspaceId, task, input.rootRequestId ?? input.requestId, traceId, memory, persistence, runtime, role);
+          const agent = await activeCreateTeachingQueryAgent(input.workspaceId, task, input.rootRequestId ?? input.requestId, traceId, memory, persistence, runtime, role);
           const modelMessage = JSON.stringify({ task, originalRequest: scopedMessage, clarificationAnswers: input.clarificationAnswers ?? [] });
           return agent.invoke({ messages: persistence?.checkpoint ? [] : [...memory.recentTurns, { role: 'user', content: modelMessage }] }, { signal, recursionLimit: 26 });
         };

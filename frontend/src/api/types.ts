@@ -378,6 +378,7 @@ export interface AgentRunSnapshot {
   requestId: string
   conversationId: string
   state: 'RUNNING' | 'STOPPING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' | 'NOT_FOUND'
+  reasonCode?: string
   response?: AgentChatResponse
   resumable?: boolean
 }

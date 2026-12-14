@@ -74,7 +74,7 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
     <header className="agent-chat-header">
       <div className="agent-chat-title">
         <h1>问问小序</h1>
-        <p>说一句，理清排课与课酬</p>
+        <p>排课、记课与课酬，一句理清</p>
       </div>
       <nav className="agent-conversation-toolbar" aria-label="对话管理">
         <button type="button" className="agent-chat-action" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}><Plus size={16} aria-hidden="true" /><span>新对话</span></button>

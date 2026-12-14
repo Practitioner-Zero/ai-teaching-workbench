@@ -559,27 +559,51 @@ body {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .44), inset 0 1px 0 rgba(255, 255, 255, .48), 0 4px 12px rgba(var(--glass-shadow-rgb), .16);
 }
 
-/* 页面通用头部与排版规范 */
+/* 页面通用头部与模块化字号阶梯规范（统一全站标题、副标题、标签与数据比例） */
+.app-shell {
+  --type-overline: 0.6875rem;      /* 11px: 仅用于英文大写眉标 */
+  --type-caption: 0.78125rem;      /* 12.5px: 紧凑中文辅助说明、徽章、次级标签 */
+  --type-meta: 0.84375rem;         /* 13.5px: 页面副标题、卡片描述、次级键值 */
+  --type-body: 0.9375rem;          /* 15px: 正文、对话气泡、核心列表项 */
+  --type-value: 0.96875rem;        /* 15.5px: 卡片关键指标值 */
+  --type-subheading: 1.0625rem;    /* 17px: 区块/卡片主标题 */
+  --type-subpage-title: 1.25rem;   /* 20px: 带返回键的二级子页标题 */
+  --type-page-title: 1.375rem;     /* 22px: 一级主导航页面标题 */
+  --type-hero-num: 2.125rem;       /* 34px: 核心大额数字 */
+}
 .app-shell .page-header {
-  padding: 6px 0 10px;
-  min-height: 52px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 11px;
+  padding: 2px 0 8px;
+  min-height: 0;
   margin: 0 0 14px;
   border-bottom: 0;
 }
 .app-shell .page-header h1 {
-  font-size: clamp(28px, 6vw, 35px);
-  font-weight: 700;
-  letter-spacing: -.02em;
-  text-shadow: 0 2px 12px var(--text-shadow-hero);
+  font-size: var(--type-page-title);
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: -.015em;
+  text-shadow: 0 2px 10px var(--text-shadow-hero);
+}
+.app-shell .page-header:has(.back-button) h1 {
+  font-size: var(--type-subpage-title);
+  line-height: 1.3;
 }
 .app-shell .page-header p {
-  margin-top: 4px;
+  margin-top: 3px;
   color: var(--glass-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  letter-spacing: .01em;
 }
 .app-shell .back-button {
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  margin-top: -3px;
   border-radius: 50%;
 }
 .app-shell .section-title {
@@ -588,8 +612,8 @@ body {
   border: 0;
 }
 .app-shell .section-title h2 {
-  font-size: 17px;
-  font-weight: 650;
+  font-size: var(--type-subheading);
+  font-weight: 660;
   letter-spacing: -.01em;
 }
 
@@ -687,6 +711,7 @@ body {
   .settings-overview,
   .settings-rate-card,
   .settings-bento-tile,
+  .custom-llm-card,
   .settings-account,
   .catalog-summary.catalog-summary-v3,
   .catalog-group .catalog-list-v3,
@@ -697,6 +722,7 @@ body {
   .advanced-rules,
   .entry-intro,
   .calendar-tools,
+  .week-timetable-card,
   .week-strip,
   .month-grid,
   .month-selected,
@@ -1874,7 +1900,7 @@ body {
   border-radius: 22px;
 }
 
-/* ==================== 5. 我的工作区与四个子页面 ==================== */
+/* ==================== 5. 我的工作区与四个子页面（协调字号与间距比例） ==================== */
 .app-shell .settings-overview {
   padding: 18px;
   margin-bottom: 14px;
@@ -1883,26 +1909,58 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--type-overline);
   font-weight: 600;
-  letter-spacing: .15em;
+  letter-spacing: .13em;
   color: var(--glass-subtle);
 }
 .app-shell .settings-overview-heading i {
   padding: 2px 10px;
   border-radius: 999px;
+  font-size: 0.75rem;
   font-style: normal;
   color: var(--text);
   background: rgba(255, 255, 255, .16);
   border: 1px solid rgba(255, 255, 255, .32);
 }
+.app-shell .settings-base-pay {
+  align-items: baseline;
+  gap: 8px;
+}
 .app-shell .settings-base-pay strong {
-  font-size: clamp(34px, 9vw, 44px);
-  font-weight: 420;
-  letter-spacing: -.03em;
+  font-size: var(--type-hero-num);
+  font-weight: 520;
+  letter-spacing: -.025em;
+}
+.app-shell .settings-base-pay span {
+  font-size: 0.8125rem;
+  font-weight: 540;
 }
 .app-shell .settings-overview :is(dt, span, dd small) {
   color: var(--glass-muted);
+}
+.app-shell .settings-overview-facts dt {
+  font-size: var(--type-caption);
+  font-weight: 540;
+}
+.app-shell .settings-overview-facts dd {
+  margin-top: 5px;
+  font-size: var(--type-value);
+  font-weight: 650;
+}
+.app-shell .settings-overview-facts dd small {
+  font-size: 0.75rem;
+  margin-left: 1px;
+}
+.app-shell .settings-group-heading > div span {
+  font-size: var(--type-overline);
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--glass-subtle);
+}
+.app-shell .settings-group-heading h2 {
+  font-size: var(--type-subheading);
+  font-weight: 660;
 }
 
 .app-shell .settings-rate-card {
@@ -1914,6 +1972,14 @@ body {
   border: 0;
   border-bottom: 1px solid var(--border);
 }
+.app-shell .settings-basis span {
+  font-size: 0.8125rem;
+  color: var(--glass-muted);
+}
+.app-shell .settings-basis b {
+  font-size: var(--type-meta);
+  font-weight: 650;
+}
 .app-shell .settings-rate-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
@@ -1921,10 +1987,22 @@ body {
   padding-top: 10px;
 }
 .app-shell .settings-rate-strip > div {
-  padding: 11px 13px;
+  padding: 12px 14px;
   background: var(--capsule);
   border: 1px solid rgba(255, 255, 255, .24);
   border-radius: 17px;
+}
+.app-shell .settings-rate-strip span {
+  font-size: var(--type-caption);
+  color: var(--glass-muted);
+}
+.app-shell .settings-rate-strip strong {
+  font-size: 1.1875rem;
+  font-weight: 650;
+}
+.app-shell .settings-rate-strip strong small {
+  font-size: var(--type-caption);
+  color: var(--glass-muted);
 }
 
 /* 参照图 1 下半屏：我的工作区 2×2 Bento 磁贴 */
@@ -1937,7 +2015,7 @@ body {
   display: grid;
   align-content: space-between;
   gap: 14px;
-  min-height: 118px;
+  min-height: 116px;
   padding: 15px;
   border-radius: 24px;
   text-decoration: none;
@@ -1947,7 +2025,7 @@ body {
 }
 .settings-bento-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -1961,22 +2039,23 @@ body {
   border: 1px solid rgba(255, 255, 255, .32);
 }
 .settings-bento-top > strong {
-  font-size: 34px;
-  font-weight: 340;
-  line-height: .95;
-  letter-spacing: -.04em;
+  font-size: 1.75rem;
+  font-weight: 480;
+  line-height: 1;
+  letter-spacing: -.03em;
 }
 .settings-bento-tile > span {
   display: grid;
-  gap: 2px;
+  gap: 3px;
 }
 .settings-bento-tile b {
-  font-size: 15px;
-  font-weight: 680;
+  font-size: var(--type-body);
+  font-weight: 660;
 }
 .settings-bento-tile small {
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--glass-muted);
+  line-height: 1.38;
 }
 
 .app-shell .settings-account {
@@ -1984,9 +2063,38 @@ body {
   margin-top: 14px;
   border-radius: 24px;
 }
+.app-shell .settings-account-heading span {
+  font-size: var(--type-overline);
+  letter-spacing: .12em;
+  color: var(--glass-subtle);
+}
+.app-shell .settings-account-heading b {
+  font-size: 1rem;
+  font-weight: 660;
+}
+.app-shell .settings-account .workspace-select > b {
+  font-size: var(--type-caption);
+  color: var(--glass-muted);
+}
 .app-shell .settings-footnote {
+  font-size: var(--type-caption);
   color: var(--glass-muted);
   line-height: 1.6;
+}
+
+/* 全站其余页面过小辅助中文标签统一抬升至舒适可读比例 */
+.app-shell :is(
+  .lesson-card-copy p,
+  .lesson-card-copy small,
+  .range-metrics .metric span,
+  .range-metrics .metric small,
+  .summary-metrics span,
+  .today-mini-stats > div,
+  .calendar-date-heading small,
+  .statistics-period-current small,
+  .statistics-filter-toolbar > div span
+) {
+  font-size: var(--type-caption);
 }
 
 /* 子页面统一顶部卡与内嵌胶囊列表（对标参照图 2 预设抽屉） */
@@ -2157,14 +2265,28 @@ body {
 /* ==================== 6. AI 助手：参照图 2 扇形叠卡 + 半压毛玻璃预设抽屉 + 主流对话体验 ==================== */
 .app-shell .agent-chat-header {
   min-height: 50px;
+  padding: 2px 0 8px;
+  margin-bottom: 6px;
   border-bottom: 0;
 }
 .app-shell .agent-chat-title h1 {
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -.02em;
+  font-size: var(--type-page-title);
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: -.015em;
+  text-shadow: 0 2px 10px var(--text-shadow-hero);
 }
-.app-shell .agent-chat-title p { color: var(--glass-muted); }
+.app-shell .agent-chat-title p {
+  margin-top: 3px;
+  font-size: 0.8125rem;
+  line-height: 1.42;
+  color: var(--glass-muted);
+}
+.app-shell .agent-chat-header .agent-chat-action {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 0.78125rem;
+}
 
 /* 参照图 2：悬浮空状态舞台（不再关进灰盒，大字半掩于扇形风景卡后方，下方抽屉半叠压） */
 .agent-empty-stage {
@@ -2436,49 +2558,100 @@ body {
   color: var(--glass-muted);
 }
 
-/* 对话气泡、角色微标、操作栏、多步进度、思考脉冲与中断重试栏 */
+/* 对话气泡、角色微标、操作栏、多步进度、思考脉冲与一体化中断说明卡片 */
+.app-shell .agent-transcript-content {
+  gap: 16px;
+  padding: 4px 2px 10px;
+}
 .agent-turn {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 6px;
+}
+.agent-turn.is-user-turn {
+  justify-items: end;
+}
+.agent-turn.is-assistant-turn {
+  justify-items: start;
 }
 .agent-turn-meta {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding-inline: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--glass-subtle);
+  padding-inline: 2px;
+  font-size: var(--type-caption);
+  font-weight: 620;
+  color: var(--glass-muted);
 }
-.agent-turn-meta.is-user {
-  justify-content: flex-end;
-}
-.agent-role-dot {
-  width: 7px;
-  height: 7px;
+.agent-avatar-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: var(--ice-accent);
-  box-shadow: 0 0 8px var(--ice-accent);
+  color: #ffffff;
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--ice-accent) 46%, rgba(255, 255, 255, .32)), rgba(255, 255, 255, .10)),
+    rgba(var(--glass-surface-rgb), .42);
+  border: 1px solid rgba(255, 255, 255, .52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .44), 0 3px 10px rgba(var(--glass-shadow-rgb), .18);
+}
+.agent-role-name {
+  font-size: var(--type-caption);
+  font-weight: 650;
+  letter-spacing: .01em;
+  color: var(--glass-ink);
+  opacity: .92;
+}
+.agent-role-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 0.71875rem;
+  font-weight: 620;
+  color: #eef8ff;
+  background: color-mix(in srgb, var(--ice-accent) 28%, rgba(255, 255, 255, .10));
+  border: 1px solid rgba(255, 255, 255, .32);
 }
 .app-shell .agent-message.assistant {
-  width: 100%;
-  max-width: 100%;
+  width: fit-content;
+  max-width: min(94%, 520px);
   min-width: 0;
+  margin: 0;
   color: var(--text);
-  padding: 13px 16px;
-  background: var(--panel);
+  padding: 12px 15px;
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, .20) 0%, rgba(255, 255, 255, .08) 100%),
+    rgba(var(--glass-surface-rgb), .48);
   border: 1px solid;
   border-color: var(--rim-lit) var(--rim-shade) var(--rim-shade) var(--rim-mid);
-  border-radius: 8px 22px 22px 22px;
+  border-radius: 16px;
   backdrop-filter: var(--glass-frost);
-  box-shadow: var(--shadow-1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), 0 8px 22px rgba(var(--glass-shadow-rgb), .18);
   overflow: hidden;
+}
+.app-shell .agent-message.assistant.has-table {
+  width: 100%;
+  max-width: 100%;
+}
+.app-shell .agent-message.assistant .agent-markdown {
+  font-size: var(--type-body);
+  line-height: 1.64;
+  letter-spacing: .005em;
 }
 .app-shell .agent-markdown {
   grid-template-columns: minmax(0, 1fr);
   word-break: break-word;
   overflow-wrap: anywhere;
+}
+.app-shell .agent-markdown p + p,
+.app-shell .agent-markdown p + ul,
+.app-shell .agent-markdown p + ol,
+.app-shell .agent-markdown ul + p,
+.app-shell .agent-markdown ol + p {
+  margin-top: 8px;
 }
 .app-shell .agent-markdown.agent-typing > p:last-child::after,
 .app-shell .agent-markdown.agent-typing > ul:last-child > li:last-child::after,
@@ -2494,6 +2667,7 @@ body {
   animation: agent-typing-blink .9s steps(1) infinite;
 }
 .app-shell .agent-post-reveal {
+  width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
@@ -2511,20 +2685,31 @@ body {
 }
 .app-shell .agent-message.user {
   width: fit-content;
-  max-width: 86%;
-  margin-left: auto;
-  padding: 11px 16px;
-  color: var(--accent-ink);
-  background: linear-gradient(155deg, #ffffff, var(--accent));
-  border: 1px solid #ffffff;
-  border-radius: 22px 8px 22px 22px;
-  box-shadow: 0 8px 22px rgba(var(--glass-shadow-rgb), .22);
+  max-width: min(82%, 380px);
+  margin: 0;
+  padding: 9px 14px;
+  color: #ffffff;
+  font-size: var(--type-body);
+  font-weight: 500;
+  line-height: 1.5;
+  text-shadow: 0 1px 2px rgba(var(--glass-shadow-rgb), .24);
+  background:
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--ice-accent) 44%, rgba(255, 255, 255, .22)) 0%,
+      color-mix(in srgb, var(--ice-accent-deep) 52%, rgba(var(--glass-surface-rgb), .64)) 100%
+    );
+  border: 1px solid color-mix(in srgb, var(--ice-accent) 46%, rgba(255, 255, 255, .52));
+  border-radius: 14px;
+  backdrop-filter: blur(22px) saturate(135%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), 0 6px 18px rgba(var(--glass-shadow-rgb), .20);
 }
 .agent-bubble-tools {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: -2px;
+  gap: 8px;
+  margin-top: -1px;
+  padding-inline: 2px;
 }
 .agent-bubble-tools.is-user {
   justify-content: flex-end;
@@ -2533,14 +2718,18 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 560;
+  min-height: 22px;
+  padding: 2px 5px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 520;
   color: var(--glass-subtle);
-  background: rgba(255, 255, 255, .09);
-  border: 1px solid rgba(255, 255, 255, .20);
+  background: transparent;
+  border: 0;
+}
+.agent-tool-chip:hover:not(:disabled) {
+  color: var(--glass-ink);
+  background: rgba(255, 255, 255, .10);
 }
 
 /* 原地改写重发编辑器（与 Codex / Antigravity 一致） */
@@ -2650,13 +2839,83 @@ body {
   40% { transform: scale(1.15); opacity: 1; }
 }
 
-.agent-interrupted-note {
-  padding: 11px 15px;
-  border-radius: 8px 20px 20px 20px;
-  font-size: 13px;
+.agent-interrupted-card {
+  width: fit-content;
+  max-width: min(94%, 460px);
+  display: grid;
+  gap: 7px;
+  padding: 13px 15px;
+  border-radius: 16px;
+  color: var(--text);
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, .20) 0%, rgba(255, 255, 255, .07) 100%),
+    rgba(var(--glass-surface-rgb), .48);
+  border: 1px solid rgba(255, 255, 255, .34);
+  backdrop-filter: var(--glass-frost);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), 0 8px 22px rgba(var(--glass-shadow-rgb), .18);
+}
+.agent-interrupted-card.is-warn {
+  background:
+    linear-gradient(155deg, rgba(255, 224, 178, .20) 0%, rgba(255, 255, 255, .07) 100%),
+    rgba(var(--glass-surface-rgb), .50);
+  border-color: rgba(255, 232, 196, .42);
+}
+.agent-interrupted-card.is-partial {
+  margin-top: 2px;
+  border-radius: 16px;
+}
+.agent-interrupted-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.agent-interrupted-icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--ice-accent);
+}
+.agent-interrupted-card.is-warn .agent-interrupted-icon {
+  color: #ffe2a8;
+}
+.agent-interrupted-head b {
+  font-size: 0.90625rem;
+  font-weight: 680;
+  line-height: 1.3;
+  color: var(--glass-ink);
+}
+.agent-interrupted-card > p {
+  margin: 0;
+  font-size: var(--type-meta);
+  line-height: 1.56;
   color: var(--glass-muted);
-  background: var(--capsule);
-  border: 1px solid rgba(255, 255, 255, .24);
+}
+.agent-interrupted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.agent-interrupted-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 640;
+  color: var(--text);
+  background: rgba(255, 255, 255, .12);
+  border: 1px solid rgba(255, 255, 255, .30);
+}
+.agent-interrupted-btn.is-primary {
+  color: var(--accent-ink);
+  background: linear-gradient(160deg, #ffffff, var(--accent) 90%);
+  border-color: #ffffff;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(var(--glass-shadow-rgb), .20);
 }
 
 /* 多步骤任务执行清单（.agent-steps / .agent-step） */
@@ -2840,47 +3099,133 @@ body {
 }
 .app-shell .agent-input-bar {
   display: flex !important;
-  align-items: flex-end;
+  align-items: center;
   gap: 6px;
+  min-height: 48px;
   color: var(--text);
-  background: var(--panel);
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, .22) 0%, rgba(255, 255, 255, .08) 100%),
+    rgba(var(--glass-surface-rgb), .44);
   border: 1px solid;
   border-color: var(--rim-lit) var(--rim-shade) var(--rim-shade) var(--rim-mid);
-  border-radius: 26px;
-  padding: 6px 6px 6px 14px;
+  border-radius: 999px;
+  padding: 5px 6px 5px 16px;
   backdrop-filter: var(--glass-frost);
-  box-shadow: var(--shadow-1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), 0 10px 24px rgba(var(--glass-shadow-rgb), .18);
 }
-.app-shell .agent-input-bar:focus-within { border-color: #ffffff; }
+.app-shell .agent-input-bar:has(textarea.is-multiline) {
+  align-items: flex-end;
+  border-radius: 24px;
+  padding-top: 7px;
+  padding-bottom: 6px;
+}
+.app-shell .agent-input-bar:focus-within {
+  border-color: rgba(255, 255, 255, .86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), 0 10px 26px rgba(var(--glass-shadow-rgb), .24);
+}
 .app-shell .agent-input-bar textarea {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 38px;
-  padding: 8px 4px;
-  color: var(--text);
-  line-height: 1.4;
+  height: 36px;
+  min-height: 36px;
   max-height: min(120px, 24dvh);
+  padding: 7px 2px;
+  margin: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  resize: none;
+  overflow-x: hidden !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none;
+}
+.app-shell .agent-input-bar textarea.is-multiline {
+  height: auto;
+  overflow-y: auto !important;
+}
+.app-shell .agent-input-bar textarea::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.app-shell .agent-input-bar textarea:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden !important;
+  text-overflow: ellipsis;
+}
+.app-shell .agent-input-bar textarea::placeholder {
+  color: var(--glass-muted);
+  opacity: .78;
+  font-size: 0.90625rem;
 }
 .agent-clear-draft {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
-  margin-bottom: 5px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, .24);
+  border: 1px solid rgba(255, 255, 255, .22);
   background: rgba(255, 255, 255, .12);
   color: var(--glass-muted);
 }
-.app-shell .agent-input-bar :is(.primary-button, .secondary-button) {
+.app-shell .agent-voice-btn {
   flex: 0 0 auto;
-  width: auto !important;
-  min-height: 38px;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .28);
+  background: rgba(255, 255, 255, .12);
+  color: var(--glass-ink);
+}
+.app-shell .agent-send-btn {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .24);
+  background: rgba(255, 255, 255, .14);
+  color: rgba(255, 255, 255, .58);
+}
+.app-shell .agent-send-btn:disabled {
+  opacity: .56;
+}
+.app-shell .agent-send-btn.is-ready {
+  color: var(--accent-ink);
+  background: linear-gradient(155deg, #ffffff, var(--accent) 88%);
+  border-color: #ffffff;
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(var(--glass-shadow-rgb), .24);
+}
+.app-shell .agent-stop-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
   border-radius: 999px;
-  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, .38);
+  background: rgba(255, 255, 255, .18);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 650;
   white-space: nowrap;
 }
 

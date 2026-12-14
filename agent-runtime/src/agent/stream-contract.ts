@@ -63,6 +63,24 @@ export function validateClarificationReply(question: AgentClarification, values:
   return Object.keys(clarificationErrors(question, values)).length === 0;
 }
 
+export const customModelConfigSchema = z.object({
+  baseUrl: z.string().trim().min(1).max(300).refine((value) => {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (host === '169.254.169.254' || host === 'metadata.google.internal') return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Base URL 必须是有效的 http/https 地址'),
+  model: z.string().trim().min(1).max(120),
+  apiKey: z.string().trim().min(1).max(300),
+}).strict();
+
+export type CustomModelConfig = z.infer<typeof customModelConfigSchema>;
+
 export type AgentClarification = z.infer<typeof clarificationSchema>;
 export type InvocationControl = {
   routePersistence?: { checkpoint?: import('../domain/domain-policy.js').DomainRoute; save(route: import('../domain/domain-policy.js').DomainRoute): Promise<void> };
@@ -70,6 +88,7 @@ export type InvocationControl = {
   budgetPersistence?: import('../models/model-runtime.js').BudgetPersistence;
   coordinatorPersistence?: import('../orchestration/teaching-coordinator.js').CoordinatorPersistence;
   graphPersistence?: import('../orchestration/teaching-graph.js').GraphPersistence;
+  customModel?: CustomModelConfig;
   signal?: AbortSignal;
   onText?: (delta: string) => Promise<void>;
 };

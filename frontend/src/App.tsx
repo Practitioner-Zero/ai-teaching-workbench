@@ -17,12 +17,13 @@ import { AgentPage } from './features/agent/AgentPage'
 import { KnowledgeRulesPage } from './features/agent/KnowledgeRulesPage'
 import { LessonGroupsPage } from './features/catalog/LessonGroupsPage'
 import { StatisticsPage } from './features/statistics/StatisticsPage'
+import { CustomModelSettingsCard } from './features/settings/CustomModelSettingsCard'
 import { formatCurrencyFen, formatMinutes } from './lib/format'
 import { useWorkspace } from './workspace/WorkspaceContext'
 import { useAuth } from './auth/AuthContext'
 
 function SettingsPage() {
-  return <><SettingsContent /><AccountControls /></>
+  return <><SettingsContent /><CustomModelSettingsCard /><AccountControls /></>
 }
 
 function AccountControls() {
@@ -81,7 +82,7 @@ function SettingsContent() {
 
   return (
     <>
-      <Header title="我的账本" subtitle={`薪资规则 V${rule.versionNumber} · ${rule.effectiveFrom.slice(0, 7).replace('-', '.')} 起生效`} backTo="/" />
+      <Header title="我的账本" subtitle={`薪资规则 V${rule.versionNumber} · ${rule.effectiveFrom.slice(0, 7).replace('-', '.')} 起生效`} />
       <section className="settings-overview">
         <div className="settings-overview-heading"><span>COMPENSATION / BASELINE</span><i>V{rule.versionNumber}</i></div>
         <div className="settings-overview-stage">

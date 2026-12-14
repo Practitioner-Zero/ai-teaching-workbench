@@ -67,7 +67,7 @@ export interface AgentRunStore {
   resume(workspaceId: string, conversationId: string, requestId: string): Promise<RunClaim>;
   claim(input: AgentChatRequest): Promise<RunClaim>;
   complete(input: AgentChatRequest, ownerToken: string, result: DurableResult): Promise<void>;
-  fail(input: AgentChatRequest, ownerToken: string, termination?: 'FAILED' | 'CANCELLED'): Promise<void>;
+  fail(input: AgentChatRequest, ownerToken: string, termination?: 'FAILED' | 'CANCELLED', reasonCode?: string): Promise<void>;
   get(workspaceId: string, conversationId: string, requestId: string): Promise<RunClaim | undefined>;
   latest(workspaceId: string, conversationId: string): Promise<DurableResult | undefined>;
 }
@@ -108,8 +108,8 @@ export function createHttpRunStore(request: <T>(path: string, init?: RequestInit
       parseDurableResult(JSON.stringify(result));
       await authenticated(`${base(input.workspaceId)}/${input.requestId}/result`, { method: 'PUT', body: JSON.stringify({ ownerToken, state: 'COMPLETED', resultJson: JSON.stringify(result) }) });
     },
-    async fail(input, ownerToken, termination = 'FAILED') {
-      await authenticated(`${base(input.workspaceId)}/${input.requestId}/result`, { method: 'PUT', body: JSON.stringify({ ownerToken, state: 'FAILED', resultJson: JSON.stringify({ version: 1, termination }) }) });
+    async fail(input, ownerToken, termination = 'FAILED', reasonCode) {
+      await authenticated(`${base(input.workspaceId)}/${input.requestId}/result`, { method: 'PUT', body: JSON.stringify({ ownerToken, state: 'FAILED', resultJson: JSON.stringify({ version: 1, termination, ...(reasonCode ? { reasonCode } : {}) }) }) });
     },
     async get(workspaceId, conversationId, requestId) {
       const envelope = z.object({ run: claimSchema.nullable() }).parse(await authenticated<unknown>(`${base(workspaceId)}/conversations/${conversationId}/${requestId}`));
