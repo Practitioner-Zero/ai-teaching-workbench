@@ -4,12 +4,14 @@ $logDir = Join-Path $root '.logs'
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
 
 $venvPy = Join-Path $root '.venv\Scripts\python.exe'
-$nodeDir = 'D:\nvm\nvm\v20.19.0'
-$javaHome = 'C:\Users\鹿梓浮华\.jdks\jbr-21.0.11'
-$pgBin = 'D:\postgresql\bin\postgres.exe'
-$pgData = 'D:\AI study plan\.local-data\teaching-workbench-postgres-5434'
-$ollamaExe = 'D:\Ollama\Ollama\ollama.exe'
-$ollamaModels = 'D:\Ollama\models'
+$nodeDir = if ($env:TEACHING_WORKBENCH_NODE_DIR) { $env:TEACHING_WORKBENCH_NODE_DIR } elseif (Test-Path 'D:\nvm\nvm\v20.19.0') { 'D:\nvm\nvm\v20.19.0' } else { Split-Path (Get-Command node).Source }
+$javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $env:USERPROFILE '.jdks\jbr-21.0.11' }
+$localDataDir = if ($env:TEACHING_WORKBENCH_LOCAL_DATA) { $env:TEACHING_WORKBENCH_LOCAL_DATA } else { Join-Path (Split-Path (Split-Path $root)) '.local-data' }
+$pgBin = if ($env:TEACHING_WORKBENCH_PG_BIN) { $env:TEACHING_WORKBENCH_PG_BIN } elseif (Test-Path 'D:\postgresql\bin\postgres.exe') { 'D:\postgresql\bin\postgres.exe' } else { (Get-Command postgres).Source }
+$pgData = if ($env:PGDATA) { $env:PGDATA } else { Join-Path $localDataDir 'teaching-workbench-postgres-5434' }
+$backendEnvScript = Join-Path $localDataDir 'teaching-workbench-backend.local.ps1'
+$ollamaExe = if ($env:TEACHING_WORKBENCH_OLLAMA_EXE) { $env:TEACHING_WORKBENCH_OLLAMA_EXE } elseif (Test-Path 'D:\Ollama\Ollama\ollama.exe') { 'D:\Ollama\Ollama\ollama.exe' } else { (Get-Command ollama).Source }
+$ollamaModels = if ($env:OLLAMA_MODELS) { $env:OLLAMA_MODELS } else { 'D:\Ollama\models' }
 
 function Test-PortListening([int]$Port) {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -42,7 +44,7 @@ Start-Bg 'Vector Store'        'vector-store'  19530 "Set-Location '$root\vector
 Start-Bg 'Local Reranker'      'reranker'      18082 "`$env:HF_HUB_OFFLINE='1'; `$env:TRANSFORMERS_OFFLINE='1'; Set-Location '$root\reranker'; & '$venvPy' -m uvicorn app:app --host 127.0.0.1 --port 18082 --workers 1 --no-access-log"
 Start-Bg 'Doc Parser & VLM'    'doc-parser'    18083 "Set-Location '$root\doc-parser'; & '$venvPy' -m uvicorn app:app --host 127.0.0.1 --port 18083 --workers 1 --no-access-log"
 Start-Bg 'LlamaIndex BM25'     'bm25'          18084 "Set-Location '$root\agent-runtime\scripts'; & '$venvPy' -m uvicorn llama_retrieval.app:app --host 127.0.0.1 --port 18084 --workers 1 --no-access-log"
-Start-Bg 'Spring Boot Backend' 'backend'       18080 "`$env:AUTH_COOKIE_SECURE='true'; `$env:JAVA_HOME='$javaHome'; `$env:Path='$javaHome\bin;' + `$env:Path; . 'D:\AI study plan\.local-data\teaching-workbench-backend.local.ps1'; Set-Location '$root\backend'; & '$root\backend\mvnw.cmd' spring-boot:run"
+Start-Bg 'Spring Boot Backend' 'backend'       18080 "`$env:AUTH_COOKIE_SECURE='true'; `$env:JAVA_HOME='$javaHome'; `$env:Path='$javaHome\bin;' + `$env:Path; . '$backendEnvScript'; Set-Location '$root\backend'; & '$root\backend\mvnw.cmd' spring-boot:run"
 Start-Bg 'Agent Runtime'       'agent-runtime' 18081 "`$env:Path='$nodeDir;' + `$env:Path; Set-Location '$root\agent-runtime'; & pnpm start"
 Start-Bg 'Frontend Preview'    'frontend'      4173  "`$env:Path='$nodeDir;' + `$env:Path; & '$nodeDir\node.exe' '$root\frontend\node_modules\vite\bin\vite.js' preview --host 127.0.0.1 --port 4173 --strictPort --config '$root\frontend\vite.config.ts' '$root\frontend'"
 

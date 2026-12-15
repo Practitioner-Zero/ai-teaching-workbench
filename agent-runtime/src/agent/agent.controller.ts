@@ -78,6 +78,10 @@ export class AgentController {
           receivedText = true;
           await write({ type: 'text-delta', id: textId, delta });
         },
+        onProgress: async (stage, label) => {
+          if (!started || controller.signal.aborted) return;
+          await write({ type: 'data-progress', data: { stage, label } });
+        },
       });
       if (!started) return response.code(result.status).send(result.body);
       if (controller.signal.aborted) return;

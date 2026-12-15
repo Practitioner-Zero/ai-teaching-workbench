@@ -1,4 +1,5 @@
 import { Check, Grid2x2, List } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
 import type { LessonView } from '../../api/types'
 import { addDays, dateKeyInTimeZone, dayNumber, formatTime, weekdayShort } from '../../lib/format'
 
@@ -42,6 +43,7 @@ export function WeekTimetableGrid({
   onSelectDate: (date: string) => void
   onOpenDetails: (lesson: LessonView) => void
 }) {
+  const reduceMotion = useReducedMotion()
   const dates = Array.from({ length: 7 }, (_, index) => addDays(startDate, index))
   const todayKey = dateKeyInTimeZone(new Date(), timeZone)
   const nowMinutes = parseMinutes(formatTime(new Date().toISOString(), timeZone))
@@ -84,16 +86,32 @@ export function WeekTimetableGrid({
             className={displayStyle === 'grid' ? 'is-active' : ''}
             onClick={() => onDisplayStyleChange('grid')}
           >
+            {displayStyle === 'grid' && (
+              <motion.span
+                layoutId="week-style-pill"
+                className="week-style-pill"
+                aria-hidden="true"
+                transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 460, damping: 34 }}
+              />
+            )}
             <Grid2x2 size={13} aria-hidden="true" />
-            课表
+            <span>课表</span>
           </button>
           <button
             type="button"
             className={displayStyle === 'list' ? 'is-active' : ''}
             onClick={() => onDisplayStyleChange('list')}
           >
+            {displayStyle === 'list' && (
+              <motion.span
+                layoutId="week-style-pill"
+                className="week-style-pill"
+                aria-hidden="true"
+                transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 460, damping: 34 }}
+              />
+            )}
             <List size={13} aria-hidden="true" />
-            列表
+            <span>列表</span>
           </button>
         </div>
       </div>
@@ -156,10 +174,12 @@ export function WeekTimetableGrid({
                     onClick={() => onSelectDate(date)}
                   >
                     {nowTop !== null && (
-                      <div className="week-timetable-now-line" style={{ top: nowTop }} aria-hidden="true" />
+                      <div className="week-timetable-now-line" style={{ top: nowTop }} aria-hidden="true">
+                        <i className="week-timetable-now-dot" />
+                      </div>
                     )}
 
-                    {dayLessons.map((lesson) => {
+                    {dayLessons.map((lesson, lessonIdx) => {
                       const timeText = formatTime(lesson.plannedStartAt, timeZone)
                       const startMin = parseMinutes(timeText)
                       const durationMin = Math.max(30, lesson.plannedDurationMinutes || 60)
@@ -173,11 +193,14 @@ export function WeekTimetableGrid({
                         : lesson.participants[0]?.displayName ?? ''
 
                       return (
-                        <button
+                        <motion.button
                           key={lesson.id}
                           type="button"
                           className={`week-timetable-block ${isGroup ? 'is-group' : 'is-oto'} ${isConfirmed ? 'is-confirmed' : ''} ${isPicked ? 'is-picked' : ''}`}
                           style={{ top, height }}
+                          initial={reduceMotion ? false : { opacity: 0, y: 6, scale: 0.93 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          transition={reduceMotion ? { duration: 0.01 } : { duration: 0.28, delay: Math.min(0.28, idx * 0.028 + lessonIdx * 0.024), ease: [0.16, 1, 0.3, 1] }}
                           title={`${timeText} ${lesson.subject.name} · ${lesson.participants.map((s) => s.displayName).join('、')}`}
                           onClick={(event) => {
                             event.stopPropagation()
@@ -193,7 +216,7 @@ export function WeekTimetableGrid({
                               <Check size={9} strokeWidth={3} aria-hidden="true" />
                             </i>
                           )}
-                        </button>
+                        </motion.button>
                       )
                     })}
                   </div>

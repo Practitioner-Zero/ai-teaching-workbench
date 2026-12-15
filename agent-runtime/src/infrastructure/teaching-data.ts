@@ -43,13 +43,21 @@ async function loadTeachingSummary(workspaceId: string, range: "THIS_WEEK" | "TH
 async function loadWorkspaceCatalog(workspaceId: string) {
   const bootstrap = await backendFetch<{
     workspace: { timezone: string };
-    students: Array<{ id: string; displayName: string; disambiguationNote?: string; status: string }>;
+    students: Array<{ id: string; displayName: string; grade?: string | null; disambiguationNote?: string | null; status: string }>;
     subjects: Array<{ id: string; name: string; status: string }>;
   }>(`/api/workspaces/${workspaceId}/bootstrap`);
   return {
     timezone: bootstrap.workspace.timezone,
     today: dateInTimeZone(bootstrap.workspace.timezone),
-    students: bootstrap.students.filter((item) => item.status === "ACTIVE"),
+    students: bootstrap.students
+      .filter((item) => item.status === "ACTIVE")
+      .map((item) => ({
+        id: item.id,
+        displayName: item.displayName,
+        grade: item.grade ?? undefined,
+        disambiguationNote: item.disambiguationNote ?? undefined,
+        status: item.status,
+      })),
     subjects: bootstrap.subjects.filter((item) => item.status === "ACTIVE"),
   };
 }

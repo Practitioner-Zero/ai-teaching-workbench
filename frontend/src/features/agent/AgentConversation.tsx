@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -22,6 +23,7 @@ import { AgentDeckArt, PromptThumbArt, type AgentDeckCategory, type PhotoAssetKe
 import { ClarificationForm } from './ClarificationForm'
 
 type ChatMessage = UIMessage<unknown, {
+  progress: { stage: string; label: string }
   result: AgentChatResponse
   failure: {
     code: string
@@ -133,12 +135,14 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   onLockedChange: (locked: boolean) => void
   olderControl?: ReactNode
 }) {
+  const reduceMotion = useReducedMotion()
   const queryClient = useQueryClient()
   const draftKey = 'teaching-workbench-agent-draft:' + workspaceId + ':' + conversationId
   const retryStorageKey = 'teaching-workbench-agent-retry:' + workspaceId + ':' + conversationId
   const reasonStorageKey = 'teaching-workbench-agent-reasons:' + workspaceId + ':' + conversationId
   const [reasonByRequest, setReasonByRequest] = useState<Record<string, string>>(() => readSavedReasons(reasonStorageKey))
   const [failureCode, setFailureCode] = useState<string>()
+  const [liveProgressLabel, setLiveProgressLabel] = useState<string>()
   function recordFailureCode(code: string | undefined, reqId = identity.current?.requestId) {
     setFailureCode(code)
     if (!code || !reqId) return
@@ -217,6 +221,8 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const composer = useRef<HTMLTextAreaElement>(null)
   const prependPosition = useRef<{ height: number; top: number } | undefined>(undefined)
   const nearBottom = useRef(true)
+  const userScrolledUp = useRef(false)
+  const lastScrollTop = useRef(0)
   const submitting = useRef(false)
 
   useEffect(() => {
@@ -251,7 +257,9 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     experimental_throttle: 40,
     onData: (part) => {
       if (recoveringStream.current || lifecycle.current?.signal.aborted) return
-      if (part.type === 'data-failure') {
+      if (part.type === 'data-progress' && part.data?.label) {
+        setLiveProgressLabel(part.data.label)
+      } else if (part.type === 'data-failure') {
         const failure = new ApiRequestError(part.data.status, { ...part.data, message: '' })
         streamFailure.current = failure
         if (isClarificationRejection(failure, !!request.current?.clarification)) preflightFailure.current = failure
@@ -338,15 +346,59 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   }, [blocked, onLockedChange])
 
   useEffect(() => {
+    if (!history.length) return
+    const chronological = [...history].reverse().filter((turn) => !rewoundRequestIds.current.has(turn.requestId))
+    if (!chronological.length) return
+    const historyOrder = new Map(chronological.map((turn, idx) => [turn.requestId, idx]))
+    const newSettledIds: string[] = []
     setMessages((current) => {
-      const known = new Set(current.map((message) => message.id))
-      const missing = history.filter((turn) => !known.has('user:' + turn.requestId) && !rewoundRequestIds.current.has(turn.requestId))
-      if (missing.length && transcript.current && !nearBottom.current) {
+      const currentIds = new Set(current.map((message) => message.id))
+      const missing = chronological.filter((turn) => !currentIds.has('user:' + turn.requestId))
+      let upgraded = false
+      const updatedCurrent = current.map((msg) => {
+        if (msg.id.startsWith('incomplete:')) {
+          const reqId = msg.id.slice('incomplete:'.length)
+          const match = chronological.find((t) => t.requestId === reqId && t.response)
+          if (match?.response) {
+            upgraded = true
+            newSettledIds.push('recovered:' + reqId)
+            return {
+              id: 'recovered:' + reqId,
+              role: 'assistant' as const,
+              parts: [{ type: 'text' as const, text: match.response.answer }, { type: 'data-result' as const, data: match.response }],
+            }
+          }
+        }
+        return msg
+      })
+      if (!missing.length) return upgraded ? updatedCurrent : current
+
+      const firstExistingHistoryIndex = updatedCurrent
+        .map((m) => m.id.startsWith('user:') ? historyOrder.get(m.id.slice('user:'.length)) : undefined)
+        .find((idx): idx is number => idx !== undefined)
+
+      const olderMissing = firstExistingHistoryIndex === undefined
+        ? []
+        : missing.filter((t) => (historyOrder.get(t.requestId) ?? 0) < firstExistingHistoryIndex)
+      const newerMissing = firstExistingHistoryIndex === undefined
+        ? missing
+        : missing.filter((t) => (historyOrder.get(t.requestId) ?? 0) >= firstExistingHistoryIndex)
+
+      const olderMsgs = olderMissing.length ? historyMessages([...olderMissing].reverse()) : []
+      const newerMsgs = newerMissing.length ? historyMessages([...newerMissing].reverse()) : []
+      for (const m of [...olderMsgs, ...newerMsgs]) {
+        initialMessageIds.add(m.id)
+        newSettledIds.push(m.id)
+      }
+      if (olderMsgs.length && transcript.current && userScrolledUp.current) {
         prependPosition.current = { height: transcript.current.scrollHeight, top: transcript.current.scrollTop }
       }
-      return missing.length ? [...historyMessages(missing), ...current] : current
+      return [...olderMsgs, ...updatedCurrent, ...newerMsgs]
     })
-  }, [history, setMessages])
+    if (newSettledIds.length) {
+      setFinishedTypingIds((prev) => new Set([...prev, ...newSettledIds]))
+    }
+  }, [history, initialMessageIds, setMessages])
 
   const latestQuestion = [...messages].reverse().map(messageResult).find(Boolean)?.clarification
   const approvalContinuation = useRef<(candidateId: string) => void>(() => {})
@@ -409,23 +461,50 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
 
   const messagesCountRef = useRef(messages.length)
   messagesCountRef.current = messages.length
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const prevMessageCountRef = useRef(messages.length)
+  const prevBusyRef = useRef(busy)
+
+  function scrollLatestIntoView(panel: HTMLDivElement) {
+    const content = transcriptContent.current
+    const lastTurn = content?.querySelector<HTMLElement>('.agent-turn:last-of-type')
+    const hasClarificationForm = Boolean(lastTurn?.querySelector('.agent-clarification'))
+    if (lastTurn && (hasClarificationForm || lastTurn.offsetHeight > panel.clientHeight * 0.85)) {
+      panel.scrollTop = Math.max(0, lastTurn.offsetTop - 12)
+    } else {
+      panel.scrollTop = panel.scrollHeight
+    }
+    lastScrollTop.current = panel.scrollTop
+    nearBottom.current = true
+    setHasNewReply(false)
+  }
 
   useLayoutEffect(() => {
     const panel = transcript.current
+    const grewMessages = messages.length > prevMessageCountRef.current
+    const justFinishedStreaming = prevBusyRef.current && !busy
+    prevMessageCountRef.current = messages.length
+    prevBusyRef.current = busy
     if (!panel) return
     if (messages.length === 0) {
       panel.scrollTop = 0
+      lastScrollTop.current = 0
       return
     }
     if (prependPosition.current) {
       panel.scrollTop = prependPosition.current.top + panel.scrollHeight - prependPosition.current.height
+      lastScrollTop.current = panel.scrollTop
       prependPosition.current = undefined
-    } else if (nearBottom.current) {
-      panel.scrollTop = panel.scrollHeight
-    } else {
+      return
+    }
+    if (!grewMessages && !justFinishedStreaming && !busy) return
+    if (!userScrolledUp.current) {
+      scrollLatestIntoView(panel)
+    } else if (grewMessages || justFinishedStreaming) {
       setHasNewReply(true)
     }
-  }, [messages, status, runState])
+  }, [messages, status, runState, busy])
 
   useLayoutEffect(() => {
     const panel = transcript.current
@@ -435,16 +514,16 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     let height = content.getBoundingClientRect().height
     const observer = new ResizeObserver(() => {
       const nextHeight = content.getBoundingClientRect().height
-      if (messagesCountRef.current === 0) {
+      if (messagesCountRef.current === 0 || !busyRef.current) {
         height = nextHeight
         return
       }
-      if (!nearBottom.current && nextHeight > height) setHasNewReply(true)
+      if (userScrolledUp.current && nextHeight > height) setHasNewReply(true)
       height = nextHeight
-      if (nearBottom.current && messagesCountRef.current > 0 && !frame) {
+      if (!userScrolledUp.current && messagesCountRef.current > 0 && !frame) {
         frame = requestAnimationFrame(() => {
           frame = 0
-          if (nearBottom.current && messagesCountRef.current > 0) panel.scrollTop = panel.scrollHeight
+          if (!userScrolledUp.current && busyRef.current && messagesCountRef.current > 0) scrollLatestIntoView(panel)
         })
       }
     })
@@ -460,8 +539,8 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     const panel = transcript.current
     if (!panel) return
     const keepFollowing = () => {
-      if (!nearBottom.current || messagesCountRef.current === 0) return
-      requestAnimationFrame(() => { panel.scrollTop = panel.scrollHeight })
+      if (userScrolledUp.current || messagesCountRef.current === 0) return
+      requestAnimationFrame(() => { scrollLatestIntoView(panel) })
     }
     window.addEventListener('resize', keepFollowing)
     window.visualViewport?.addEventListener('resize', keepFollowing)
@@ -533,13 +612,16 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     pendingQuestion.current = clarification ? { requestId: nextRequestId, questionId: clarification.questionId } : undefined
     setError('')
     setFailureCode(undefined)
+    setLiveProgressLabel(undefined)
     streamFailure.current = undefined
     preflightFailure.current = undefined
     setRejectedFields([])
     setRunState('RUNNING')
     setResumable(false)
     if (!keepDraft) setDraft('')
+    userScrolledUp.current = false
     nearBottom.current = true
+    setHasNewReply(false)
     try {
       await sendMessage({ id: 'user:' + nextRequestId, role: 'user', parts: [{ type: 'text', text: value }] })
     } finally {
@@ -573,15 +655,23 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
         acceptClarification(answeredQuestionId())
         const result = snapshot.response
         setMessages((current) => {
-          const userIndex = current.findIndex((message) => message.id === 'user:' + target.requestId)
-          return [
-            ...current.filter((message, index) => message.id !== 'recovered:' + target.requestId && (userIndex < 0 || index <= userIndex || message.role !== 'assistant')),
-            {
-              id: 'recovered:' + target.requestId,
-              role: 'assistant',
-              parts: [{ type: 'text', text: result.answer }, { type: 'data-result', data: result }],
-            },
-          ]
+          const recoveredMsg: ChatMessage = {
+            id: 'recovered:' + target.requestId,
+            role: 'assistant',
+            parts: [{ type: 'text', text: result.answer }, { type: 'data-result', data: result }],
+          }
+          const cleaned = current.filter(
+            (message) => message.id !== 'recovered:' + target.requestId && message.id !== 'incomplete:' + target.requestId,
+          )
+          const userIndex = cleaned.findIndex((message) => message.id === 'user:' + target.requestId)
+          if (userIndex < 0) return [...cleaned, recoveredMsg]
+          const next = [...cleaned]
+          if (next[userIndex + 1]?.role === 'assistant') {
+            next.splice(userIndex + 1, 1, recoveredMsg)
+          } else {
+            next.splice(userIndex + 1, 0, recoveredMsg)
+          }
+          return next
         })
         clearSavedRetry()
       }
@@ -757,7 +847,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   }, [failedHistoryRequestIds, failedRunQueries])
 
   const lastMessage = messages[messages.length - 1]
-  const showThinkingBubble = (busy || runState === 'STOPPING') && lastMessage?.role === 'user'
+  const showThinkingBubble = (busy || runState === 'STOPPING' || checking) && lastMessage?.role === 'user'
   const canDirectRetry = !blocked && Boolean(retryTurn?.message) && (runState === 'CANCELLED' || runState === 'FAILED' || runState === 'NOT_FOUND')
 
   const latestCompletedTurn = !blocked && lastMessage?.role === 'assistant' ? messageResult(lastMessage) : undefined
@@ -784,13 +874,24 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
         ref={transcript}
         aria-label="会话记录"
         onWheel={(event) => {
-          if (event.deltaY < 0) nearBottom.current = false
+          if (event.deltaY < 0) {
+            userScrolledUp.current = true
+            nearBottom.current = false
+          }
         }}
         onScroll={() => {
           const panel = transcript.current
           if (!panel) return
-          nearBottom.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
-          if (nearBottom.current) setHasNewReply(false)
+          const distanceToBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight
+          if (distanceToBottom < 64) {
+            userScrolledUp.current = false
+            nearBottom.current = true
+            setHasNewReply(false)
+          } else if (panel.scrollTop < lastScrollTop.current - 12) {
+            userScrolledUp.current = true
+            nearBottom.current = false
+          }
+          lastScrollTop.current = panel.scrollTop
         }}
       >
         <div className="agent-transcript-content" ref={transcriptContent}>
@@ -881,14 +982,25 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             const turnInterruptionState = isLastAssistant && runState ? runState : turnSnapshot?.state
 
             return (
-              <article className={`agent-turn${entry.role === 'user' ? ' is-user-turn' : ' is-assistant-turn'}`} key={entry.id}>
+              <motion.article
+                className={`agent-turn${entry.role === 'user' ? ' is-user-turn' : ' is-assistant-turn'}`}
+                key={entry.id}
+                initial={reduceMotion ? false : { opacity: 0, y: 10, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={reduceMotion ? { duration: 0.01 } : { duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+              >
                 {entry.role === 'assistant' && (
                   <div className="agent-turn-meta">
-                    <span className="agent-avatar-badge" aria-hidden="true">
+                    <span className={`agent-avatar-badge${isStreaming ? ' is-thinking' : ''}`} aria-hidden="true">
                       <Sparkles size={11} strokeWidth={2.3} />
                     </span>
                     <span className="agent-role-name">小序</span>
-                    {!!candidates.length && <span className="agent-role-tag">待确认 {candidates.length} 项</span>}
+                    {isStreaming && (
+                      <span className="agent-role-tag is-live">
+                        {runState === 'STOPPING' ? '停止中' : plainText ? '正在回复' : '思考中'}
+                      </span>
+                    )}
+                    {!isStreaming && !!candidates.length && <span className="agent-role-tag">待确认 {candidates.length} 项</span>}
                   </div>
                 )}
 
@@ -964,6 +1076,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                   </div>
                 ) : (
                   <>
+                    {isStreaming && !plainText && (
+                      <ThinkingStatusCard stopping={runState === 'STOPPING'} progressLabel={liveProgressLabel} />
+                    )}
+
                     {plainText && (
                       <div className={`agent-message ${entry.role === 'user' ? 'user' : 'assistant'}${hasMarkdownTable ? ' has-table' : ''}`}>
                         {entry.parts.map((part, index) => (
@@ -978,6 +1094,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                             />
                           ) : null
                         ))}
+                        {entry.role === 'user' && (
+                          <svg className="bubble-tail" width="8" height="13" viewBox="0 0 8 13" fill="none" aria-hidden="true">
+                            <path d="M0 0.5C0.6 5.2 2.8 9.4 7.6 12.2C4.2 12.4 1.6 11.4 0 9.6V0.5Z" fill="currentColor" />
+                          </svg>
+                        )}
                       </div>
                     )}
 
@@ -1098,27 +1219,38 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                     )}
                   </div>
                 )}
-              </article>
+              </motion.article>
             )
           })}
 
           {showThinkingBubble && (
-            <article className="agent-turn is-assistant-turn" role="status">
+            <motion.article
+              className="agent-turn is-assistant-turn"
+              role="status"
+              initial={reduceMotion ? false : { opacity: 0, y: 8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={reduceMotion ? { duration: 0.01 } : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            >
               <div className="agent-turn-meta">
-                <span className="agent-avatar-badge" aria-hidden="true">
+                <span className="agent-avatar-badge is-thinking" aria-hidden="true">
                   <Sparkles size={11} strokeWidth={2.3} />
                 </span>
                 <span className="agent-role-name">小序</span>
+                <span className="agent-role-tag is-live">
+                  {runState === 'STOPPING' ? '停止中' : checking ? '核对中' : '思考中'}
+                </span>
               </div>
-              <div className="agent-thinking-card">
-                <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
-                <span>{runState === 'STOPPING' ? '正在安全停下…' : '正在翻阅课表与账本…'}</span>
-              </div>
-            </article>
+              <ThinkingStatusCard stopping={runState === 'STOPPING'} checking={checking} progressLabel={liveProgressLabel} />
+            </motion.article>
           )}
 
           {hasTrailingInterruption && lastMessage?.role !== 'assistant' && (
-            <article className="agent-turn is-assistant-turn">
+            <motion.article
+              className="agent-turn is-assistant-turn"
+              initial={reduceMotion ? false : { opacity: 0, y: 10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={reduceMotion ? { duration: 0.01 } : { duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            >
               <div className="agent-turn-meta">
                 <span className="agent-avatar-badge" aria-hidden="true">
                   <Sparkles size={11} strokeWidth={2.3} />
@@ -1148,7 +1280,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                       : undefined
                 }
               />
-            </article>
+            </motion.article>
           )}
 
           {hasClarificationRejection && (
@@ -1172,9 +1304,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             className="secondary-button agent-new-reply"
             type="button"
             onClick={() => {
+              userScrolledUp.current = false
               nearBottom.current = true
               setHasNewReply(false)
-              transcript.current?.scrollTo({ top: transcript.current.scrollHeight })
+              if (transcript.current) scrollLatestIntoView(transcript.current)
             }}
           >
             查看新回复 ↓
@@ -1217,7 +1350,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
           </div>
         )}
 
-        <form className={`agent-input-bar${voice.listening ? ' is-listening' : ''}`} onSubmit={(event) => { if (voice.listening) void voice.stop(); submit(event) }}>
+        <form className={`agent-input-bar${voice.listening ? ' is-listening' : ''}${busy || unresolved ? ' is-busy' : ''}`} onSubmit={(event) => { if (voice.listening) void voice.stop(); submit(event) }}>
           <textarea
             ref={composer}
             className={draft.includes('\n') || draft.length > 18 ? 'is-multiline' : undefined}
@@ -1226,7 +1359,15 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             maxLength={1000}
             rows={1}
             enterKeyHint="send"
-            placeholder={voice.listening ? '正在倾听，说完轻点麦克风…' : voice.transcribing ? '正在本地转写语音…' : '交代排课、记课，或问本月课酬…'}
+            placeholder={
+              voice.listening
+                ? '正在倾听，说完轻点麦克风…'
+                : voice.transcribing
+                  ? '正在本地转写语音…'
+                  : busy || unresolved
+                    ? '小序正在思考，点右侧可随时停止…'
+                    : '交代排课、记课，或问本月课酬…'
+            }
             onChange={(event) => {
               if (voice.voiceError) voice.clearVoiceError()
               const nextValue = event.target.value
@@ -1551,6 +1692,47 @@ function readSavedRetry(key: string): SavedRetryTurn | undefined {
       }
     }
   } catch { /* Ignore invalid retry draft. */ }
+}
+
+function ThinkingStatusCard({
+  stopping = false,
+  checking = false,
+  progressLabel,
+}: {
+  stopping?: boolean
+  checking?: boolean
+  progressLabel?: string
+}) {
+  const [elapsedSec, setElapsedSec] = useState(0)
+  useEffect(() => {
+    setElapsedSec(0)
+    const timer = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [stopping, checking])
+
+  const stageLabel = stopping
+    ? '正在安全停下，不会改动你的课表…'
+    : checking
+      ? '正在核对刚才的处理进度…'
+      : progressLabel || '正在连接小序…'
+
+  return (
+    <div className="agent-thinking-card" role="status" aria-live="polite">
+      <div className="agent-thinking-head">
+        <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+        <span className="agent-thinking-shimmer">{stageLabel}</span>
+        {elapsedSec >= 1 && !stopping && (
+          <time className="agent-thinking-timer" aria-label={`已等待 ${elapsedSec} 秒`}>{elapsedSec}s</time>
+        )}
+      </div>
+      {!stopping && (
+        <div className="agent-thinking-skeleton" aria-hidden="true">
+          <i className="is-long" />
+          <i className="is-short" />
+        </div>
+      )}
+    </div>
+  )
 }
 
 function InterruptedTurnCard({

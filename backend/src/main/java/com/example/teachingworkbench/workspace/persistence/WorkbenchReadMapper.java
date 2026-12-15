@@ -28,7 +28,7 @@ public interface WorkbenchReadMapper {
 
     @Select("""
             SELECT lg.id AS group_id, lg.name AS group_name, lg.status AS group_status,
-                   s.id AS student_id, s.display_name, s.disambiguation_note, s.status AS student_status
+                   s.id AS student_id, s.display_name, s.grade, s.disambiguation_note, s.status AS student_status
             FROM lesson_group lg
             LEFT JOIN lesson_group_member lgm ON lgm.lesson_group_id = lg.id
             LEFT JOIN student s ON s.id = lgm.student_id
@@ -37,7 +37,7 @@ public interface WorkbenchReadMapper {
             """)
     List<LessonGroupRow> findLessonGroups(@Param("workspaceId") UUID workspaceId);
     @Select("""
-            SELECT id, display_name, disambiguation_note, status
+            SELECT id, display_name, grade, disambiguation_note, status
             FROM student WHERE workspace_id = #{workspaceId} ORDER BY created_at, id
             """)
     List<StudentView> findStudents(@Param("workspaceId") UUID workspaceId);
@@ -407,6 +407,6 @@ public interface WorkbenchReadMapper {
                        int plannedMinutes, int actualMinutes, int countedMinutes,
                        int obligationMinutes, int performanceMinutes, String status) {}
     record LessonGroupRow(UUID groupId, String groupName, String groupStatus,
-                          UUID studentId, String displayName, String disambiguationNote,
+                          UUID studentId, String displayName, String grade, String disambiguationNote,
                           String studentStatus) {}
 }

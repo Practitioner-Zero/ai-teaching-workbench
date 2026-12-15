@@ -17,7 +17,7 @@ export const clarificationInputSchema = z.object({
     source: z.enum(['students', 'subjects', 'lessonType', 'outcome', 'weekdays', 'suggestions']).optional(),
     allowOther: z.boolean().optional(),
     studentResolution: studentResolutionSchema.optional(),
-    options: z.array(z.object({ value: z.string().trim().min(1).max(120).refine((value) => !value.startsWith('other:') && value !== '__other__'), label: z.string().trim().min(1).max(120) })).max(60).optional(),
+    options: z.array(z.object({ value: z.string().trim().min(1).max(120).refine((value) => !value.startsWith('other:') && value !== '__other__'), label: z.string().trim().min(1).max(120), grade: z.string().trim().max(32).optional() })).max(60).optional(),
   })).min(1).max(48),
 }).superRefine((question, context) => {
   if (new Set(question.fields.map((field) => field.id)).size !== question.fields.length) context.addIssue({ code: 'custom', message: 'Duplicate field identity' });
@@ -91,6 +91,7 @@ export type InvocationControl = {
   customModel?: CustomModelConfig;
   signal?: AbortSignal;
   onText?: (delta: string) => Promise<void>;
+  onProgress?: (stage: string, label: string) => Promise<void> | void;
 };
 
 /** Only product-facing content crosses the UI stream boundary. */
@@ -98,6 +99,7 @@ export type UIStreamChunk =
   | { type: 'start'; messageId: string }
   | { type: 'text-start' | 'text-end'; id: string }
   | { type: 'text-delta'; id: string; delta: string }
+  | { type: 'data-progress'; data: { stage: string; label: string } }
   | { type: 'data-result'; data: unknown }
   | { type: 'data-failure'; data: { code: string; status: number; traceId: string; details?: { fieldErrors: Record<string, string> } } }
   | { type: 'finish'; finishReason: 'stop' }

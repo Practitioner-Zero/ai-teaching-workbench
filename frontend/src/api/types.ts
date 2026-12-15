@@ -45,6 +45,7 @@ export interface StudentRef {
 }
 
 export interface StudentOption extends StudentRef {
+  grade?: string | null
   disambiguationNote?: string
   status: string
 }
@@ -79,6 +80,7 @@ export interface UpdateLessonGroupRequest extends CreateLessonGroupRequest {
 
 export interface CreateStudentRequest {
   displayName: string
+  grade?: string
   disambiguationNote?: string
 }
 

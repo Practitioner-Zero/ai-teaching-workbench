@@ -11,6 +11,7 @@ public class StudentEntity {
     private UUID id;
     private UUID workspaceId;
     private String displayName;
+    private String grade;
     private String disambiguationNote;
     private String status;
 
@@ -23,9 +24,20 @@ public class StudentEntity {
             String displayName,
             String disambiguationNote,
             String status) {
+        this(id, workspaceId, displayName, null, disambiguationNote, status);
+    }
+
+    public StudentEntity(
+            UUID id,
+            UUID workspaceId,
+            String displayName,
+            String grade,
+            String disambiguationNote,
+            String status) {
         this.id = id;
         this.workspaceId = workspaceId;
         this.displayName = displayName;
+        this.grade = grade;
         this.disambiguationNote = disambiguationNote;
         this.status = status;
     }
@@ -38,6 +50,10 @@ public class StudentEntity {
         return displayName;
     }
 
+    public String getGrade() {
+        return grade;
+    }
+
     public String getDisambiguationNote() {
         return disambiguationNote;
     }
@@ -46,8 +62,9 @@ public class StudentEntity {
         return status;
     }
 
-    public void update(String displayName, String disambiguationNote, String status) {
+    public void update(String displayName, String grade, String disambiguationNote, String status) {
         this.displayName = displayName;
+        this.grade = grade;
         this.disambiguationNote = disambiguationNote;
         this.status = status;
     }

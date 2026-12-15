@@ -171,7 +171,8 @@ public class WorkbenchService {
 
         for (var student : request.students()) {
             studentRepository.insert(new StudentEntity(
-                    UUID.randomUUID(), workspaceId, student.displayName(), student.disambiguationNote(), ACTIVE));
+                    UUID.randomUUID(), workspaceId, student.displayName(),
+                    normalizedOptional(student.grade()), normalizedOptional(student.disambiguationNote()), ACTIVE));
         }
         for (var subject : request.subjects()) {
             subjectRepository.insert(new SubjectEntity(UUID.randomUUID(), workspaceId, subject.name(), ACTIVE));
@@ -231,7 +232,7 @@ public class WorkbenchService {
         TeacherWorkspaceEntity workspace = requireWorkspaceEntity(workspaceId);
         StudentEntity student = new StudentEntity(
                 UUID.randomUUID(), workspace.getId(), normalizedRequired(request.displayName()),
-                normalizedOptional(request.disambiguationNote()), ACTIVE);
+                normalizedOptional(request.grade()), normalizedOptional(request.disambiguationNote()), ACTIVE);
         studentRepository.insert(student);
         return toStudentView(student);
     }
@@ -244,7 +245,7 @@ public class WorkbenchService {
             throw notFound("STUDENT_NOT_FOUND", "学生不存在", Map.of("studentId", studentId));
         }
         student.update(normalizedRequired(request.displayName()),
-                normalizedOptional(request.disambiguationNote()), request.status().name());
+                normalizedOptional(request.grade()), normalizedOptional(request.disambiguationNote()), request.status().name());
         studentRepository.updateById(student);
         return toStudentView(student);
     }
@@ -293,7 +294,8 @@ public class WorkbenchService {
         String name = normalizedRequired(request.name());
         ensureLessonGroupNameAvailable(workspaceId, name, null);
         List<UUID> studentIds = normalizedGroupStudentIds(request.studentIds());
-        requireActiveStudents(workspaceId, studentIds);
+        List<StudentEntity> groupStudents = requireActiveStudents(workspaceId, studentIds);
+        validateGroupGrades(groupStudents, "常用班组");
         LessonGroupEntity entity = new LessonGroupEntity(UUID.randomUUID(), workspaceId, name, ACTIVE);
         try {
             lessonGroupRepository.insert(entity);
@@ -313,7 +315,8 @@ public class WorkbenchService {
         String name = normalizedRequired(request.name());
         ensureLessonGroupNameAvailable(workspaceId, name, groupId);
         List<UUID> studentIds = normalizedGroupStudentIds(request.studentIds());
-        requireActiveStudents(workspaceId, studentIds);
+        List<StudentEntity> groupStudents = requireActiveStudents(workspaceId, studentIds);
+        validateGroupGrades(groupStudents, "常用班组");
         entity.update(name, request.status().name());
         try {
             lessonGroupRepository.updateById(entity);
@@ -375,10 +378,11 @@ public class WorkbenchService {
     @Transactional
     public LessonView updateLesson(UUID workspaceId, UUID lessonId, UpdateLessonRequest request) {
         LessonRow current = requireEditableLesson(workspaceId, lessonId, request.expectedVersion());
-        requireActiveSubject(workspaceId, request.subjectId());
+        SubjectEntity subject = requireActiveSubject(workspaceId, request.subjectId());
         List<UUID> participants = request.participantIds().stream().distinct().toList();
         validateParticipantCount(request.lessonType(), participants);
-        requireActiveStudents(workspaceId, participants);
+        List<StudentEntity> students = requireActiveStudents(workspaceId, participants);
+        validateLessonGradeRules(request.lessonType(), subject, students);
         OffsetDateTime endAt = request.plannedStartAt().plusMinutes(request.plannedDurationMinutes());
         checkScheduleConflict(workspaceId, request.plannedStartAt(), endAt, lessonId);
 
@@ -405,6 +409,7 @@ public class WorkbenchService {
         List<UUID> participants = request.participantIds().stream().distinct().toList();
         validateParticipantCount(request.lessonType(), participants);
         List<StudentEntity> students = requireActiveStudents(workspaceId, participants);
+        validateLessonGradeRules(request.lessonType(), subject, students);
         checkScheduleConflict(workspaceId, request.plannedStartAt(), request.plannedStartAt().plusMinutes(request.plannedDurationMinutes()), lessonId);
         return new WorkbenchApiModels.LessonSchedulePreview(new WorkbenchApiModels.SubjectRef(subject.getId(), subject.getName()), request.lessonType(), students.stream()
                 .map(student -> new WorkbenchApiModels.StudentRef(student.getId(), student.getDisplayName())).toList(),
@@ -1048,7 +1053,7 @@ public class WorkbenchService {
 
     private StudentView toStudentView(StudentEntity student) {
         return new StudentView(student.getId(), student.getDisplayName(),
-                student.getDisambiguationNote(), student.getStatus());
+                student.getGrade(), student.getDisambiguationNote(), student.getStatus());
     }
 
     private SubjectView toSubjectView(SubjectEntity subject) {
@@ -1114,11 +1119,65 @@ public class WorkbenchService {
         }
     }
 
+    private static final java.util.regex.Pattern GRADE_PREFIX_PATTERN =
+            java.util.regex.Pattern.compile("^(小学[一二三四五六]年级|初[一二三]|高[一二三])");
+
+    private String extractGradePrefix(String subjectName) {
+        if (subjectName == null || subjectName.isBlank()) {
+            return null;
+        }
+        var matcher = GRADE_PREFIX_PATTERN.matcher(subjectName.trim());
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private void validateGroupGrades(List<StudentEntity> students, String contextLabel) {
+        java.util.LinkedHashSet<String> grades = new java.util.LinkedHashSet<>();
+        boolean hasUnassigned = false;
+        for (StudentEntity student : students) {
+            String grade = normalizedOptional(student.getGrade());
+            if (grade == null) {
+                hasUnassigned = true;
+            } else {
+                grades.add(grade);
+            }
+        }
+        if (grades.size() > 1) {
+            throw badRequest("GROUP_GRADE_MISMATCH",
+                    contextLabel + "不支持跨年级合班（当前包含：" + String.join("、", grades) + "），请选择同年级学生");
+        }
+        if (grades.size() == 1 && hasUnassigned) {
+            throw badRequest("GROUP_GRADE_MISMATCH",
+                    contextLabel + "仅限同年级学生一起上课，请先为未设置年级的学生补充年级");
+        }
+    }
+
+    private void validateSubjectGradeConsistency(SubjectEntity subject, List<StudentEntity> students) {
+        String subjectGrade = extractGradePrefix(subject.getName());
+        if (subjectGrade == null) {
+            return;
+        }
+        for (StudentEntity student : students) {
+            String studentGrade = normalizedOptional(student.getGrade());
+            if (studentGrade != null && !subjectGrade.equals(studentGrade)) {
+                throw badRequest("SUBJECT_GRADE_MISMATCH",
+                        "科目「" + subject.getName() + "」与学生" + student.getDisplayName() + "的年级（" + studentGrade + "）不一致");
+            }
+        }
+    }
+
+    private void validateLessonGradeRules(LessonType type, SubjectEntity subject, List<StudentEntity> students) {
+        if (type == LessonType.GROUP) {
+            validateGroupGrades(students, "班课");
+        }
+        validateSubjectGradeConsistency(subject, students);
+    }
+
     private void validateRecurringRequest(UUID workspaceId, RecurringScheduleRequest request) {
-        requireActiveSubject(workspaceId, request.subjectId());
+        SubjectEntity subject = requireActiveSubject(workspaceId, request.subjectId());
         List<UUID> participants = request.participantIds().stream().distinct().toList();
         validateParticipantCount(request.lessonType(), participants);
-        requireActiveStudents(workspaceId, participants);
+        List<StudentEntity> students = requireActiveStudents(workspaceId, participants);
+        validateLessonGradeRules(request.lessonType(), subject, students);
         if (request.effectiveUntil().isBefore(request.effectiveFrom())) {
             throw badRequest("RECURRING_DATE_RANGE_INVALID", "周期排课结束日期不能早于开始日期");
         }
@@ -1178,6 +1237,7 @@ public class WorkbenchService {
         List<UUID> participants = request.participantIds().stream().distinct().toList();
         validateParticipantCount(request.lessonType(), participants);
         List<StudentEntity> activeStudents = requireActiveStudents(workspaceId, participants);
+        validateLessonGradeRules(request.lessonType(), subject, activeStudents);
         checkScheduleConflict(workspaceId, request.plannedStartAt(),
                 request.plannedStartAt().plusMinutes(request.plannedDurationMinutes()));
         return new ValidatedLessonDraft(subject, activeStudents);

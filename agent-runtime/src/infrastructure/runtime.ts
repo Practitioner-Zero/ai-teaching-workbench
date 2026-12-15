@@ -191,6 +191,7 @@ const serviceOptions: AgentServiceOptions = {
       message: input.message,
       classify: async () => {
         if (control?.routePersistence?.checkpoint) return control.routePersistence.checkpoint;
+        await control?.onProgress?.('route', '正在理解你的问题…');
         const route = domainRouteSchema.parse(await runtime.invoke('route', () => domainGuard.route.invoke([
         { role: 'system', content: DOMAIN_ROUTE_PROMPT },
         { role: 'user', content: JSON.stringify({ history: memory.recentTurns.slice(-6), request: input.message, answers: input.clarificationAnswers }) },
@@ -200,7 +201,18 @@ const serviceOptions: AgentServiceOptions = {
       },
       invoke: async (scopedMessage, requests) => {
         let checkpoint: CoordinatorCheckpoint | undefined = control?.coordinatorPersistence?.checkpoint;
+        const roleProgressLabel = (role: WorkerRole | undefined) => {
+          switch (role) {
+            case 'schedule': return '正在查阅课表与空档…';
+            case 'records': return '正在核对课程记录…';
+            case 'summary': return '正在汇总课时与课酬…';
+            case 'catalog': return '正在查看学生与科目资料…';
+            case 'knowledge': return '正在检索教学规则与备忘…';
+            default: return '正在组织回复内容…';
+          }
+        };
         const execute = async (task: string, role: WorkerRole | undefined, persistence?: import('../orchestration/teaching-graph.js').GraphPersistence) => {
+          await control?.onProgress?.(`reason:${role ?? 'general'}`, roleProgressLabel(role));
           const agent = await activeCreateTeachingQueryAgent(input.workspaceId, task, input.rootRequestId ?? input.requestId, traceId, memory, persistence, runtime, role);
           const modelMessage = JSON.stringify({ task, originalRequest: scopedMessage, clarificationAnswers: input.clarificationAnswers ?? [] });
           return agent.invoke({ messages: persistence?.checkpoint ? [] : [...memory.recentTurns, { role: 'user', content: modelMessage }] }, { signal, recursionLimit: 26 });
@@ -211,10 +223,13 @@ const serviceOptions: AgentServiceOptions = {
           : await coordinateTeaching({ requests, signal, persistence: { checkpoint, save: async value => {
             await control?.coordinatorPersistence?.save(value); checkpoint = structuredClone(value);
           } },
-            plan: () => runtime.invoke('handoff', () => domainGuard.handoff.invoke([
-              { role: 'system', content: '逐项分配教学工作台任务，每个requestIndex必须出现且仅出现一次。schedule排课改课取消，records课后记录，catalog学生科目资料，knowledge机构规则，summary课时课酬查询，preferences回答偏好，help使用帮助。不要执行任务，不得遗漏、合并或添加事项。' },
-              { role: 'user', content: JSON.stringify(requests) },
-            ], { signal })),
+            plan: async () => {
+              await control?.onProgress?.('handoff', '正在拆解需要处理的事项…');
+              return runtime.invoke('handoff', () => domainGuard.handoff.invoke([
+                { role: 'system', content: '逐项分配教学工作台任务，每个requestIndex必须出现且仅出现一次。schedule排课改课取消，records课后记录，catalog学生科目资料，knowledge机构规则，summary课时课酬查询，preferences回答偏好，help使用帮助。不要执行任务，不得遗漏、合并或添加事项。' },
+                { role: 'user', content: JSON.stringify(requests) },
+              ], { signal }));
+            },
             execute: (task, role, persistence) => execute(task, role, persistence),
             prepareStudent: ({ name, questionId }) => backendRequest(`/api/workspaces/${input.workspaceId}/agent/catalog-mutation-candidates`, {
               method: 'POST', body: JSON.stringify({ command: { type: 'CREATE_STUDENT', displayName: name },
@@ -244,10 +259,12 @@ const serviceOptions: AgentServiceOptions = {
         let clarificationBindings = extracted.clarificationBindings;
         let questionTargets = control?.preparationPersistence?.checkpoint?.questionTargets ?? [];
         const persistedPreparation = control?.preparationPersistence?.checkpoint;
+        const hasScheduleTask = !checkpoint || checkpoint.tasks.some((task) => task.role === 'schedule');
         if (persistedPreparation) {
           clarification = persistedPreparation.clarification ?? clarification;
           clarificationBindings = persistedPreparation.bindings?.length ? persistedPreparation.bindings : clarificationBindings;
-        } else if (!clarification && !checkpoint?.tasks.some(task => task.graph?.cancelled)) {
+        } else if (hasScheduleTask && !clarification && !checkpoint?.tasks.some(task => task.graph?.cancelled)) {
+          await control?.onProgress?.('schedule_intent', '正在核对排课必填信息…');
           const now = new Date();
           const timeZone = 'Asia/Shanghai';
           const today = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
@@ -294,10 +311,13 @@ const serviceOptions: AgentServiceOptions = {
           candidate: candidates[0], candidates, clarification, steps: checkpoint ? coordinatorResults(checkpoint, input.answeredQuestionIds, allTargets) : undefined,
           knowledgeSources: knowledgeUnavailable ? [] : evidence.sources };
       },
-      review: (answer) => runtime.invoke('review', () => domainGuard.review.invoke([
-        { role: 'system', content: DOMAIN_REVIEW_PROMPT },
-        { role: 'user', content: JSON.stringify({ request: input.message, answer }) },
-      ], { signal })),
+      review: async (answer) => {
+        await control?.onProgress?.('review', '正在复核回复内容…');
+        return runtime.invoke('review', () => domainGuard.review.invoke([
+          { role: 'system', content: DOMAIN_REVIEW_PROMPT },
+          { role: 'user', content: JSON.stringify({ request: input.message, answer }) },
+        ], { signal }));
+      },
       onText: control?.onText,
     });
     });

@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$ServerUrl
 )
 
@@ -7,9 +7,9 @@ $serverUri = [uri]$ServerUrl
 if (-not $serverUri.IsAbsoluteUri -or $serverUri.Scheme -ne "https" -or $serverUri.UserInfo -or $serverUri.Query -or $serverUri.Fragment -or $serverUri.AbsolutePath -ne "/") {
   throw "请填写 HTTPS 站点根地址，例如 https://example.trycloudflare.com"
 }
-$node = "D:/nvm/nvm/v20.19.0/node.exe"
-$javaHome = "C:/Users/鹿梓浮华/.jdks/jbr-21.0.11"
-$sdk = "D:/Dev/Android/Sdk"
+$node = if ($env:TEACHING_WORKBENCH_NODE_EXE) { $env:TEACHING_WORKBENCH_NODE_EXE } elseif (Test-Path "D:/nvm/nvm/v20.19.0/node.exe") { "D:/nvm/nvm/v20.19.0/node.exe" } else { (Get-Command node).Source }
+$javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $env:USERPROFILE ".jdks/jbr-21.0.11" }
+$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "D:/Dev/Android/Sdk" }
 foreach ($requiredPath in @($node, "$javaHome/bin/java.exe", $sdk)) {
   if (-not (Test-Path -LiteralPath $requiredPath)) { throw "缺少构建环境：$requiredPath" }
 }

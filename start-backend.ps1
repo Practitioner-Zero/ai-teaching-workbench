@@ -1,8 +1,9 @@
 ﻿$ErrorActionPreference = 'Stop'
 
 $backendDir = Join-Path $PSScriptRoot 'backend'
-$configScript = 'D:/AI study plan/.local-data/teaching-workbench-backend.local.ps1'
-$javaHome = 'C:/Users/鹿梓浮华/.jdks/jbr-21.0.11'
+$localDataDir = if ($env:TEACHING_WORKBENCH_LOCAL_DATA) { $env:TEACHING_WORKBENCH_LOCAL_DATA } else { Join-Path (Split-Path (Split-Path $PSScriptRoot)) '.local-data' }
+$configScript = Join-Path $localDataDir 'teaching-workbench-backend.local.ps1'
+$javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $env:USERPROFILE '.jdks\jbr-21.0.11' }
 
 if (-not (Test-Path -LiteralPath (Join-Path $javaHome 'bin/java.exe'))) {
   throw "找不到 Java 21：$javaHome"

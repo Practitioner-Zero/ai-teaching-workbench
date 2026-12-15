@@ -7,7 +7,9 @@ import { queryKeys } from '../../api/queryKeys'
 import type { BootstrapView, CreateLessonRequest, LessonType, LessonView, StudentOption, SubjectOption } from '../../api/types'
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
+import { countStudentsByGrade, formatStudentMeta, GRADE_OPTIONS, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
 import { localDateTimeToIso, newIdempotencyKey } from '../../lib/format'
+import { formatPastLessonWarning, isPastDateTime } from '../../lib/pastDate'
 
 interface CreateLessonSheetProps {
   open: boolean
@@ -47,6 +49,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
   const [studentSearch, setStudentSearch] = useState('')
   const [quickCatalogKind, setQuickCatalogKind] = useState<QuickCatalogKind>()
   const [quickCatalogName, setQuickCatalogName] = useState('')
+  const [quickStudentGrade, setQuickStudentGrade] = useState('')
   const [quickStudentNote, setQuickStudentNote] = useState('')
   const [quickCatalogError, setQuickCatalogError] = useState('')
   const [quickCatalogNotice, setQuickCatalogNotice] = useState('')
@@ -54,6 +57,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
   const [createdSubjects, setCreatedSubjects] = useState<SubjectOption[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [submitError, setSubmitError] = useState<ReturnType<typeof getRequestError>>()
+  const [confirmingPast, setConfirmingPast] = useState(false)
   const idempotencyKeyRef = useRef(newIdempotencyKey())
 
   useEffect(() => {
@@ -63,6 +67,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     setStudentSearch('')
     setQuickCatalogKind(undefined)
     setQuickCatalogName('')
+    setQuickStudentGrade('')
     setQuickStudentNote('')
     setQuickCatalogError('')
     setQuickCatalogNotice('')
@@ -70,11 +75,18 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     setCreatedSubjects([])
     setErrors({})
     setSubmitError(undefined)
+    setConfirmingPast(false)
     idempotencyKeyRef.current = newIdempotencyKey()
   }, [date, open, templateLesson])
 
   const activeStudents = useMemo(() => mergeOptions(bootstrap.students.filter((student) => student.status === 'ACTIVE'), createdStudents), [bootstrap.students, createdStudents])
+  const studentGradeCounts = useMemo(() => countStudentsByGrade(activeStudents), [activeStudents])
   const activeSubjects = useMemo(() => mergeOptions(bootstrap.subjects.filter((subject) => subject.status === 'ACTIVE'), createdSubjects), [bootstrap.subjects, createdSubjects])
+  const selectedSubjectName = useMemo(() => activeSubjects.find((s) => s.id === form.subjectId)?.name, [activeSubjects, form.subjectId])
+  const gradeLock = useMemo(
+    () => resolveGradeLock(form.participantIds, activeStudents, { isGroup: form.lessonType === 'GROUP', subjectName: selectedSubjectName }),
+    [activeStudents, form.lessonType, form.participantIds, selectedSubjectName],
+  )
   const unavailableSubject = form.subjectId !== '' && !activeSubjects.some((subject) => subject.id === form.subjectId)
   const unavailableStudents = form.participantIds.filter((id) => !activeStudents.some((student) => student.id === id))
   const lessonGroupsQuery = useQuery({
@@ -104,9 +116,9 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     onError: (error) => setSubmitError(getRequestError(error)),
   })
   const quickCatalogMutation = useMutation({
-    mutationFn: async ({ kind, name, note }: { kind: QuickCatalogKind; name: string; note?: string }): Promise<QuickCatalogResult> => {
+    mutationFn: async ({ kind, name, grade, note }: { kind: QuickCatalogKind; name: string; grade?: string; note?: string }): Promise<QuickCatalogResult> => {
       if (kind === 'student') {
-        const item = await catalogApi.createStudent(workspaceId, { displayName: name, disambiguationNote: note })
+        const item = await catalogApi.createStudent(workspaceId, { displayName: name, grade, disambiguationNote: note })
         return { kind, item }
       }
       const item = await catalogApi.createSubject(workspaceId, { name })
@@ -130,6 +142,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
       }
       setQuickCatalogKind(undefined)
       setQuickCatalogName('')
+      setQuickStudentGrade('')
       setQuickStudentNote('')
       setQuickCatalogError('')
       setErrors((current) => ({ ...current, subjectId: '', participants: '' }))
@@ -142,6 +155,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     if (quickCatalogMutation.isPending) return
     setQuickCatalogKind(kind)
     setQuickCatalogName('')
+    setQuickStudentGrade('')
     setQuickStudentNote('')
     setQuickCatalogError('')
     setQuickCatalogNotice('')
@@ -155,7 +169,7 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
       return
     }
     setQuickCatalogError('')
-    quickCatalogMutation.mutate({ kind: quickCatalogKind, name, note: quickStudentNote.trim() || undefined })
+    quickCatalogMutation.mutate({ kind: quickCatalogKind, name, grade: quickStudentGrade.trim() || undefined, note: quickStudentNote.trim() || undefined })
   }
 
   function updateLessonType(lessonType: string) {
@@ -163,7 +177,12 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     setForm((current) => ({
       ...current,
       lessonType: lessonType as LessonType,
-      participantIds: lessonType === 'ONE_TO_ONE' ? current.participantIds.slice(0, 1) : current.participantIds,
+      participantIds: lessonType === 'ONE_TO_ONE'
+        ? current.participantIds.slice(0, 1)
+        : current.participantIds.filter((id) => {
+            const st = activeStudents.find((s) => s.id === id)
+            return !st || !isLoneGradeInGroup(st.grade, studentGradeCounts)
+          }),
     }))
     setErrors((current) => ({ ...current, participants: '' }))
   }
@@ -196,6 +215,13 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     if (form.lessonType === 'ONE_TO_ONE' && form.participantIds.length !== 1) nextErrors.participants = '一对一课程必须选择 1 名学生。'
     if (form.lessonType === 'GROUP' && form.participantIds.length < 2) nextErrors.participants = '班课至少选择 2 名学生。'
     if (unavailableStudents.length > 0) nextErrors.participants = '请移除不可用的学生，再选择当前学生。'
+    if (!nextErrors.participants) {
+      const gradeError = validateLessonGradeSelection(form.participantIds, activeStudents, {
+        isGroup: form.lessonType === 'GROUP',
+        subjectName: selectedSubjectName,
+      })
+      if (gradeError) nextErrors.participants = gradeError
+    }
     const duration = Number(form.duration)
     if (!Number.isInteger(duration) || duration <= 0 || duration > 720) nextErrors.duration = '请输入 1–720 分钟的整数时长。'
     if (!form.date) nextErrors.date = '请选择日期。'
@@ -204,11 +230,12 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
     return Object.keys(nextErrors).length === 0
   }
 
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault()
-    setSubmitError(undefined)
-    if (!validate()) return
+  const isPastSchedule = useMemo(
+    () => isPastDateTime(form.date, form.time, bootstrap.workspace.timezone),
+    [bootstrap.workspace.timezone, form.date, form.time],
+  )
 
+  function submitLesson() {
     mutation.mutate({
       subjectId: form.subjectId,
       lessonType: form.lessonType,
@@ -216,6 +243,17 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
       plannedStartAt: localDateTimeToIso(form.date, form.time, bootstrap.workspace.timezone),
       plannedDurationMinutes: Number(form.duration),
     })
+  }
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault()
+    setSubmitError(undefined)
+    if (!validate()) return
+    if (isPastSchedule && !confirmingPast) {
+      setConfirmingPast(true)
+      return
+    }
+    submitLesson()
   }
 
   return (
@@ -255,21 +293,26 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
         {quickCatalogKind === 'subject' && <QuickCatalogEditor
           kind="subject"
           name={quickCatalogName}
+          grade={quickStudentGrade}
           note={quickStudentNote}
           error={quickCatalogError}
           pending={quickCatalogMutation.isPending}
           onNameChange={(value) => { setQuickCatalogName(value); setQuickCatalogError('') }}
+          onGradeChange={setQuickStudentGrade}
           onNoteChange={setQuickStudentNote}
           onClose={() => setQuickCatalogKind(undefined)}
           onSave={saveQuickCatalog}
         />}
         <fieldset className={errors.participants ? 'choice-field has-error' : 'choice-field'}>
-          <legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生'}</legend>
+          <legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生（同年级 · 至少 2 人）'}</legend>
           <div className="create-student-row">
             <TextInput aria-label="搜索学生" placeholder="搜索学生姓名" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} />
             <button className="inline-create-trigger" type="button" onClick={() => openQuickCatalog('student')}>新增学生</button>
           </div>
-          <p className="selection-summary">{form.participantIds.length ? `已选 ${form.participantIds.length} 人：${form.participantIds.map((id) => activeStudents.find((student) => student.id === id)?.displayName ?? templateLesson?.participants.find((student) => student.id === id)?.displayName ?? '不可用学生').join('、')}` : '还没有选择学生'}</p>
+          <p className="selection-summary">
+            {form.participantIds.length ? `已选 ${form.participantIds.length} 人：${form.participantIds.map((id) => activeStudents.find((student) => student.id === id)?.displayName ?? templateLesson?.participants.find((student) => student.id === id)?.displayName ?? '不可用学生').join('、')}` : '还没有选择学生'}
+            {gradeLock?.kind === 'grade' ? ` · 仅限${gradeLock.grade}` : gradeLock?.kind === 'unassigned' ? ' · 仅限未设年级' : ''}
+          </p>
           <div className="student-choice-list">
             {unavailableStudents.map((id) => <button className="student-choice selected" type="button" aria-label={`移除不可用学生${templateLesson?.participants.find((student) => student.id === id)?.displayName ?? ''}`} key={id} onClick={() => { setForm((current) => ({ ...current, participantIds: current.participantIds.filter((studentId) => studentId !== id) })); setErrors((current) => ({ ...current, participants: '' })) }}>
               <span className="choice-check" aria-hidden="true">×</span>
@@ -277,10 +320,13 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
             </button>)}
             {activeStudents.filter((student) => student.displayName.includes(studentSearch.trim())).map((student) => {
               const selected = form.participantIds.includes(student.id)
+              const loneGrade = !selected && form.lessonType === 'GROUP' && isLoneGradeInGroup(student.grade, studentGradeCounts)
+              const incompatible = !selected && (loneGrade || !isStudentAllowedByLock(student.grade, gradeLock))
+              const meta = formatStudentMeta(student)
               return (
-                <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} key={student.id} onClick={() => toggleParticipant(student.id)}>
+                <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} disabled={incompatible} key={student.id} onClick={() => toggleParticipant(student.id)}>
                   <span className="choice-check" aria-hidden="true">{selected ? '✓' : ''}</span>
-                  <span><b>{student.displayName}</b>{student.disambiguationNote && <small>{student.disambiguationNote}</small>}</span>
+                  <span><b>{student.displayName}</b>{(meta || incompatible) && <small>{loneGrade ? `${meta || '未设年级'} · 该年级仅1人` : incompatible ? `${meta || '未设年级'} · 仅限同年级` : meta}</small>}</span>
                 </button>
               )
             })}
@@ -292,22 +338,36 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
         {quickCatalogKind === 'student' && <QuickCatalogEditor
           kind="student"
           name={quickCatalogName}
+          grade={quickStudentGrade}
           note={quickStudentNote}
           error={quickCatalogError}
           pending={quickCatalogMutation.isPending}
           onNameChange={(value) => { setQuickCatalogName(value); setQuickCatalogError('') }}
+          onGradeChange={setQuickStudentGrade}
           onNoteChange={setQuickStudentNote}
           onClose={() => setQuickCatalogKind(undefined)}
           onSave={saveQuickCatalog}
         />}
         <div className="form-row">
           <Field label="日期" error={errors.date}>
-            <DateTimeControl type="date" value={form.date} onValueChange={(next) => setForm((current) => ({ ...current, date: next }))} />
+            <DateTimeControl type="date" value={form.date} onValueChange={(next) => { setForm((current) => ({ ...current, date: next })); setConfirmingPast(false) }} />
           </Field>
           <Field label="开始时间" error={errors.time}>
-            <DateTimeControl type="time" value={form.time} onValueChange={(next) => setForm((current) => ({ ...current, time: next }))} />
+            <DateTimeControl type="time" value={form.time} onValueChange={(next) => { setForm((current) => ({ ...current, time: next })); setConfirmingPast(false) }} />
           </Field>
         </div>
+        {isPastSchedule && (
+          <div className="glass-confirm-inline is-warning" role="region" aria-label="补录过往课程二次确认">
+            <b>{confirmingPast ? '请二次确认：补录过往课程' : '提醒：所选时间早于当前时间'}</b>
+            <p>{formatPastLessonWarning(form.date, form.time, bootstrap.workspace.timezone)}</p>
+            {confirmingPast && (
+              <div>
+                <button className="secondary-button compact" type="button" disabled={mutation.isPending} onClick={() => setConfirmingPast(false)}>返回修改日期</button>
+                <button className="primary-button compact" type="button" disabled={mutation.isPending} onClick={submitLesson}>{mutation.isPending ? '正在保存…' : '确认补录过往课程'}</button>
+              </div>
+            )}
+          </div>
+        )}
         <Field label="计划时长（分钟）" error={errors.duration}>
           <TextInput type="number" min="1" max="720" inputMode="numeric" value={form.duration} onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))} />
           <div className="duration-shortcuts" aria-label="常用时长">{[45, 60, 90, 120].map((duration) => <button type="button" key={duration} aria-pressed={form.duration === String(duration)} onClick={() => { setForm((current) => ({ ...current, duration: String(duration) })); setErrors((current) => ({ ...current, duration: '' })) }}>{duration} 分钟</button>)}</div>
@@ -323,13 +383,15 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
   )
 }
 
-function QuickCatalogEditor({ kind, name, note, error, pending, onNameChange, onNoteChange, onClose, onSave }: {
+function QuickCatalogEditor({ kind, name, grade, note, error, pending, onNameChange, onGradeChange, onNoteChange, onClose, onSave }: {
   kind: QuickCatalogKind
   name: string
+  grade: string
   note: string
   error: string
   pending: boolean
   onNameChange: (value: string) => void
+  onGradeChange: (value: string) => void
   onNoteChange: (value: string) => void
   onClose: () => void
   onSave: () => void
@@ -338,9 +400,10 @@ function QuickCatalogEditor({ kind, name, note, error, pending, onNameChange, on
   return <section className="quick-catalog-editor" aria-label={`新增${label}`}>
     <header><div><span>排课资料</span><b>新增{label}</b></div><button type="button" aria-label={`收起新增${label}`} disabled={pending} onClick={onClose}>×</button></header>
     <Field label={kind === 'student' ? '学生姓名' : '科目名称'}>
-      <TextInput aria-label={kind === 'student' ? '新学生姓名' : '新科目名称'} value={name} maxLength={100} placeholder={kind === 'student' ? '例如：王同学' : '例如：高中数学'} onChange={(event) => onNameChange(event.target.value)} autoFocus />
+      <TextInput aria-label={kind === 'student' ? '新学生姓名' : '新科目名称'} value={name} maxLength={100} placeholder={kind === 'student' ? '例如：王同学' : '例如：英语 / 数学'} onChange={(event) => onNameChange(event.target.value)} autoFocus />
     </Field>
-    {kind === 'student' && <Field label="备注（可选）" hint="用于区分同名学生，例如年级或班级。"><TextInput aria-label="学生备注" value={note} maxLength={255} placeholder="例如：高二、周末班" onChange={(event) => onNoteChange(event.target.value)} /></Field>}
+    {kind === 'student' && <Field label="年级（选填）" hint="班课会自动按同年级约束。"><ValueSelect value={grade} onValueChange={onGradeChange}><option value="">暂不设置年级</option>{GRADE_OPTIONS.map((option) => <option value={option} key={option}>{option}</option>)}</ValueSelect></Field>}
+    {kind === 'student' && <Field label="备注（可选）" hint="用于区分同名学生，例如班级或习惯。"><TextInput aria-label="学生备注" value={note} maxLength={255} placeholder="例如：周末班" onChange={(event) => onNoteChange(event.target.value)} /></Field>}
     {error && <p className="form-submit-error" role="alert">{error}</p>}
     <button className="primary-button" type="button" disabled={pending} onClick={onSave}>{pending ? '正在添加…' : '添加并选中'}</button>
   </section>
