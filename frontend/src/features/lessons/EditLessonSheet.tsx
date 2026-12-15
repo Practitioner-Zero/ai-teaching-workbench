@@ -7,6 +7,8 @@ import type { BootstrapView, LessonType, LessonView, UpdateLessonRequest } from 
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
 import { formatDateTimeInput, localDateTimeToIso } from '../../lib/format'
+import { countStudentsByGrade, formatStudentMeta, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
+import { formatPastLessonWarning, isPastDateTime } from '../../lib/pastDate'
 import { isCalendarDate } from '../../lib/navigationDate'
 
 interface EditLessonSheetProps {
@@ -31,6 +33,7 @@ export function EditLessonSheet({ lesson, workspaceId, bootstrap, onClose, onSav
   const [form, setForm] = useState<EditLessonForm>()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [submitError, setSubmitError] = useState<ReturnType<typeof getRequestError>>()
+  const [confirmingPast, setConfirmingPast] = useState(false)
 
   useEffect(() => {
     if (!lesson) return
@@ -45,10 +48,17 @@ export function EditLessonSheet({ lesson, workspaceId, bootstrap, onClose, onSav
     })
     setErrors({})
     setSubmitError(undefined)
+    setConfirmingPast(false)
   }, [bootstrap.workspace.timezone, lesson])
 
   const activeStudents = useMemo(() => bootstrap.students.filter((student) => student.status === 'ACTIVE'), [bootstrap.students])
+  const studentGradeCounts = useMemo(() => countStudentsByGrade(activeStudents), [activeStudents])
   const activeSubjects = useMemo(() => bootstrap.subjects.filter((subject) => subject.status === 'ACTIVE'), [bootstrap.subjects])
+  const selectedSubjectName = useMemo(() => activeSubjects.find((s) => s.id === form?.subjectId)?.name, [activeSubjects, form?.subjectId])
+  const gradeLock = useMemo(
+    () => form ? resolveGradeLock(form.participantIds, activeStudents, { isGroup: form.lessonType === 'GROUP', subjectName: selectedSubjectName }) : undefined,
+    [activeStudents, form, selectedSubjectName],
+  )
   const mutation = useMutation({
     mutationFn: (request: UpdateLessonRequest) => lessonApi.update(workspaceId, lesson!.id, request),
     onSuccess: async (saved) => {
@@ -73,6 +83,23 @@ export function EditLessonSheet({ lesson, workspaceId, bootstrap, onClose, onSav
     setErrors((current) => ({ ...current, participants: '' }))
   }
 
+  const isPastSchedule = useMemo(
+    () => Boolean(form && isPastDateTime(form.date, form.time, bootstrap.workspace.timezone)),
+    [bootstrap.workspace.timezone, form],
+  )
+
+  function submitUpdate() {
+    if (!lesson || !form) return
+    mutation.mutate({
+      expectedVersion: lesson.version,
+      subjectId: form.subjectId,
+      lessonType: form.lessonType,
+      participantIds: form.participantIds,
+      plannedStartAt: localDateTimeToIso(form.date, form.time, bootstrap.workspace.timezone),
+      plannedDurationMinutes: Number(form.duration),
+    })
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (!lesson || !form || mutation.isPending) return
@@ -82,19 +109,23 @@ export function EditLessonSheet({ lesson, workspaceId, bootstrap, onClose, onSav
     if (!form.subjectId) nextErrors.subjectId = '请选择科目。'
     if (form.lessonType === 'ONE_TO_ONE' && form.participantIds.length !== 1) nextErrors.participants = '一对一课程必须选择 1 名学生。'
     if (form.lessonType === 'GROUP' && form.participantIds.length < 2) nextErrors.participants = '班课至少选择 2 名学生。'
+    if (!nextErrors.participants) {
+      const gradeError = validateLessonGradeSelection(form.participantIds, activeStudents, {
+        isGroup: form.lessonType === 'GROUP',
+        subjectName: selectedSubjectName,
+      })
+      if (gradeError) nextErrors.participants = gradeError
+    }
     const duration = Number(form.duration)
     if (!Number.isInteger(duration) || duration <= 0 || duration > 720) nextErrors.duration = '请输入 1–720 分钟的整数时长。'
     setErrors(nextErrors)
     setSubmitError(undefined)
     if (Object.keys(nextErrors).length > 0) return
-    mutation.mutate({
-      expectedVersion: lesson.version,
-      subjectId: form.subjectId,
-      lessonType: form.lessonType,
-      participantIds: form.participantIds,
-      plannedStartAt: localDateTimeToIso(form.date, form.time, bootstrap.workspace.timezone),
-      plannedDurationMinutes: duration,
-    })
+    if (isPastSchedule && !confirmingPast) {
+      setConfirmingPast(true)
+      return
+    }
+    submitUpdate()
   }
 
   return (
@@ -114,19 +145,34 @@ export function EditLessonSheet({ lesson, workspaceId, bootstrap, onClose, onSav
             </ValueSelect>
           </Field>
           <fieldset className="choice-field">
-            <legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生'}</legend>
+            <legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生（同年级 · 至少 2 人）'}</legend>
             <div className="student-choice-list">
               {activeStudents.map((student) => {
                 const selected = form.participantIds.includes(student.id)
-                return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} key={student.id} onClick={() => toggleParticipant(student.id)}><span className="choice-check">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b>{student.disambiguationNote && <small>{student.disambiguationNote}</small>}</span></button>
+                const loneGrade = !selected && form.lessonType === 'GROUP' && isLoneGradeInGroup(student.grade, studentGradeCounts)
+                const incompatible = !selected && (loneGrade || !isStudentAllowedByLock(student.grade, gradeLock))
+                const meta = formatStudentMeta(student)
+                return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} disabled={incompatible} key={student.id} onClick={() => toggleParticipant(student.id)}><span className="choice-check">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b>{(meta || incompatible) && <small>{loneGrade ? `${meta || '未设年级'} · 该年级仅1人` : incompatible ? `${meta || '未设年级'} · 仅限同年级` : meta}</small>}</span></button>
               })}
             </div>
             {errors.participants && <span className="field-error">{errors.participants}</span>}
           </fieldset>
           <div className="form-row">
-            <Field label="日期" error={errors.date}><DateTimeControl type="date" value={form.date} onValueChange={(next) => setForm((current) => current ? ({ ...current, date: next }) : current)} /></Field>
-            <Field label="开始时间" error={errors.time}><DateTimeControl type="time" value={form.time} onValueChange={(next) => setForm((current) => current ? ({ ...current, time: next }) : current)} /></Field>
+            <Field label="日期" error={errors.date}><DateTimeControl type="date" value={form.date} onValueChange={(next) => { setForm((current) => current ? ({ ...current, date: next }) : current); setConfirmingPast(false) }} /></Field>
+            <Field label="开始时间" error={errors.time}><DateTimeControl type="time" value={form.time} onValueChange={(next) => { setForm((current) => current ? ({ ...current, time: next }) : current); setConfirmingPast(false) }} /></Field>
           </div>
+          {isPastSchedule && (
+            <div className="glass-confirm-inline is-warning" role="region" aria-label="调整至过往时间二次确认">
+              <b>{confirmingPast ? '请二次确认：保存为过往时间' : '提醒：调整后的时间早于当前时间'}</b>
+              <p>{formatPastLessonWarning(form.date, form.time, bootstrap.workspace.timezone)}</p>
+              {confirmingPast && (
+                <div>
+                  <button className="secondary-button compact" type="button" disabled={mutation.isPending} onClick={() => setConfirmingPast(false)}>返回修改日期</button>
+                  <button className="primary-button compact" type="button" disabled={mutation.isPending} onClick={submitUpdate}>{mutation.isPending ? '正在保存…' : '确认保存调整'}</button>
+                </div>
+              )}
+            </div>
+          )}
           <Field label="计划时长（分钟）" error={errors.duration}><TextInput type="number" min="1" max="720" value={form.duration} onChange={(event) => setForm((current) => current ? ({ ...current, duration: event.target.value }) : current)} /></Field>
           {submitError && <div className="inline-error" role="alert"><b>{submitError.message}</b>{submitError.traceId && <span>追踪编号：{submitError.traceId}</span>}</div>}
         </form>

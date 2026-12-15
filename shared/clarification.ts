@@ -7,7 +7,27 @@ export interface ClarificationField {
   required: boolean
   source?: 'students' | 'subjects' | 'lessonType' | 'outcome' | 'weekdays' | 'suggestions'
   allowOther?: boolean
-  options?: Array<{ value: string; label: string }>
+  options?: Array<{ value: string; label: string; grade?: string }>
+}
+
+const GRADE_PREFIX_RE = /^(小学[一二三四五六]年级|初[一二三]|高[一二三])/
+
+export function extractGradePrefix(text?: string | null): string | undefined {
+  if (!text) return undefined
+  const m = text.trim().match(GRADE_PREFIX_RE)
+  return m?.[1]
+}
+
+export function optionStudentGrade(option?: { label?: string; grade?: string }): string | undefined {
+  if (!option) return undefined
+  if (option.grade?.trim()) return option.grade.trim()
+  if (!option.label) return undefined
+  const parenMatch = option.label.match(/[（(]([^）)]+)[）)]/)
+  if (parenMatch) {
+    const inside = extractGradePrefix(parenMatch[1])
+    if (inside) return inside
+  }
+  return undefined
 }
 
 export function selectedValues(value: string): string[] | undefined {
@@ -74,7 +94,16 @@ export function clarificationErrors(question: { title?: string; fields: Clarific
     if (!value) { if (field.required) errors[field.id] = '这项还没填好，请补充一下。'; continue }
     if (raw.length > 500) { errors[field.id] = '内容有点长，请控制在 500 字以内。'; continue }
     const validChoice = (choice: string) => field.options?.some((option) => option.value === choice) || (field.allowOther === true && field.source === 'suggestions' && choice.startsWith('other:') && choice.slice(6).trim().length > 0)
-    if (field.type === 'select' && !validChoice(raw)) errors[field.id] = '请选一个可用选项，选“其他”时也要补充答案。'
+    if (field.type === 'select') {
+      const multiStudentFallback = field.source === 'students' ? selectedValues(raw) : undefined
+      if (multiStudentFallback) {
+        if ((field.required && !multiStudentFallback.length) || new Set(multiStudentFallback).size !== multiStudentFallback.length || multiStudentFallback.some((choice) => !validChoice(choice))) {
+          errors[field.id] = '请勾选可用学生。'
+        }
+      } else if (!validChoice(raw)) {
+        errors[field.id] = '请选一个可用选项，选“其他”时也要补充答案。'
+      }
+    }
     if (field.type === 'multiselect') {
       const choices = selectedValues(raw)
       if (!choices || (field.required && !choices.length) || new Set(choices).size !== choices.length || choices.some((choice) => !validChoice(choice))) errors[field.id] = '请勾选可用选项，选“其他”时也要补充答案。'
@@ -105,13 +134,44 @@ export function clarificationErrors(question: { title?: string; fields: Clarific
   for (const groupFields of groups.values()) {
     const lessonType = inferGroupLessonType(question.title ?? '', groupFields, values)
     const studentField = groupFields.find((f) => f.source === 'students')
-    if (studentField && !errors[studentField.id] && lessonType) {
+    const subjectField = groupFields.find((f) => f.source === 'subjects')
+    if (studentField && !errors[studentField.id]) {
       const raw = values[studentField.id] ?? ''
-      const count = studentField.type === 'multiselect' ? (selectedValues(raw)?.length ?? 0) : (raw.trim() ? 1 : 0)
+      const parsedMulti = selectedValues(raw)
+      const chosenIds = parsedMulti ?? (raw.trim() ? [raw.trim()] : [])
+      const count = chosenIds.length
       if (lessonType === 'ONE_TO_ONE' && count > 1) {
         errors[studentField.id] = '一对一课程只能选择 1 名学生。'
       } else if (lessonType === 'GROUP' && count > 0 && count < 2) {
         errors[studentField.id] = '班课至少需要选择 2 名学生。'
+      } else if (lessonType === 'GROUP' && count >= 2 && studentField.options?.length) {
+        const grades = new Set<string>()
+        let hasUnassigned = false
+        for (const id of chosenIds) {
+          const opt = studentField.options.find((o) => o.value === id)
+          const g = optionStudentGrade(opt)
+          if (g) grades.add(g)
+          else hasUnassigned = true
+        }
+        if (grades.size > 1) {
+          errors[studentField.id] = `班课不支持跨年级合班（当前包含：${[...grades].join('、')}），请选择同年级学生。`
+        } else if (grades.size === 1 && hasUnassigned) {
+          errors[studentField.id] = '班课仅限同年级学生一起上课，请先为未设置年级的学生补充年级。'
+        }
+      }
+      if (!errors[studentField.id] && count > 0 && subjectField && studentField.options?.length) {
+        const subjectVal = (values[subjectField.id] ?? '').trim()
+        const subjectOpt = subjectField.options?.find((o) => o.value === subjectVal)
+        const subjectGrade = extractGradePrefix(subjectOpt?.label)
+        if (subjectGrade) {
+          const mismatch = chosenIds.some((id) => {
+            const g = optionStudentGrade(studentField.options?.find((o) => o.value === id))
+            return Boolean(g && g !== subjectGrade)
+          })
+          if (mismatch) {
+            errors[studentField.id] = `所选科目「${subjectOpt?.label}」与所选学生年级不一致，请调整学生或科目。`
+          }
+        }
       }
     }
 

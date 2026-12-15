@@ -38,7 +38,11 @@ public final class WorkbenchApiModels {
 
     public record StudentSeedRequest(
             @NotBlank @Size(max = 100) String displayName,
+            @Size(max = 32) String grade,
             @Size(max = 255) String disambiguationNote) {
+        public StudentSeedRequest(String displayName, String disambiguationNote) {
+            this(displayName, null, disambiguationNote);
+        }
     }
 
     public record SubjectSeedRequest(@NotBlank @Size(max = 100) String name) {
@@ -56,13 +60,21 @@ public final class WorkbenchApiModels {
 
     public record CreateStudentRequest(
             @NotBlank @Size(max = 100) String displayName,
+            @Size(max = 32) String grade,
             @Size(max = 255) String disambiguationNote) {
+        public CreateStudentRequest(String displayName, String disambiguationNote) {
+            this(displayName, null, disambiguationNote);
+        }
     }
 
     public record UpdateStudentRequest(
             @NotBlank @Size(max = 100) String displayName,
+            @Size(max = 32) String grade,
             @Size(max = 255) String disambiguationNote,
             @NotNull CatalogStatus status) {
+        public UpdateStudentRequest(String displayName, String disambiguationNote, CatalogStatus status) {
+            this(displayName, null, disambiguationNote, status);
+        }
     }
 
     public record CreateSubjectRequest(@NotBlank @Size(max = 100) String name) {
@@ -216,7 +228,7 @@ public final class WorkbenchApiModels {
     public record WorkspaceView(UUID id, String teacherExternalId, String timezone, short weekStartsOn) {
     }
 
-    public record StudentView(UUID id, String displayName, String disambiguationNote, String status) {
+    public record StudentView(UUID id, String displayName, String grade, String disambiguationNote, String status) {
     }
 
     public record SubjectView(UUID id, String name, String status) {

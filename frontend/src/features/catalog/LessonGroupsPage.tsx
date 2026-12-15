@@ -9,6 +9,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStat
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, TextInput } from '../../components/FormControls'
 import { Header } from '../../components/Shell'
+import { countStudentsByGrade, formatStudentMeta, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 
 export function LessonGroupsPage() {
@@ -87,11 +88,15 @@ function LessonGroupEditorSheet({ workspaceId, students, group, onClose }: { wor
   }, [group, selectedIds.join(',')])
 
   const selectableStudents = useMemo(() => students.filter((student) => student.status === 'ACTIVE' || studentIds.includes(student.id)), [studentIds, students])
+  const studentGradeCounts = useMemo(() => countStudentsByGrade(selectableStudents.filter((s) => s.status === 'ACTIVE')), [selectableStudents])
+  const gradeLock = useMemo(() => resolveGradeLock(studentIds, selectableStudents, { isGroup: true }), [selectableStudents, studentIds])
   const saveMutation = useMutation({
     mutationFn: async () => {
       const normalizedName = name.trim()
       if (!normalizedName) throw new Error('请填写班组名称')
       if (studentIds.length < 2) throw new Error('常用班组至少需要选择 2 名学生')
+      const gradeError = validateLessonGradeSelection(studentIds, selectableStudents, { isGroup: true, contextLabel: '常用班组' })
+      if (gradeError) throw new Error(gradeError)
       if (group) return lessonGroupApi.update(workspaceId, group.id, { name: normalizedName, studentIds, status })
       return lessonGroupApi.create(workspaceId, { name: normalizedName, studentIds })
     },
@@ -114,12 +119,16 @@ function LessonGroupEditorSheet({ workspaceId, students, group, onClose }: { wor
     <form className="form-grid" id="lesson-group-editor-form" onSubmit={(event: FormEvent) => { event.preventDefault(); setFormError(undefined); saveMutation.mutate() }} noValidate>
       <Field label="班组名称" error={!name.trim() && formError ? formError : undefined} hint="例如：周六高二数学小班"><TextInput value={name} maxLength={100} placeholder="填写便于识别的名称" autoFocus onChange={(event) => { setName(event.target.value); setFormError(undefined) }} /></Field>
       <fieldset className={formError && studentIds.length < 2 ? 'choice-field has-error' : 'choice-field'}>
-        <legend>班组学生（至少 2 人）</legend>
+        <legend>班组学生（至少 2 人 · 同年级）</legend>
+        {gradeLock && <p className="selection-summary">{gradeLock.kind === 'grade' ? `已锁定「${gradeLock.grade}」同年级合班，取消勾选后可切换其他年级` : '已选未设置年级学生，仅可与同样未设年级的学生合班'}</p>}
         <div className="student-choice-list">{selectableStudents.map((student) => {
           const selected = studentIds.includes(student.id)
           const archived = student.status !== 'ACTIVE'
-          return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} key={student.id} onClick={() => toggleStudent(student.id)}>
-            <span className="choice-check" aria-hidden="true">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b><small>{archived ? '已归档，请移出班组后再保存' : student.disambiguationNote || '在教学生'}</small></span>
+          const loneGrade = !selected && !archived && isLoneGradeInGroup(student.grade, studentGradeCounts)
+          const incompatible = !selected && (loneGrade || !isStudentAllowedByLock(student.grade, gradeLock))
+          const meta = formatStudentMeta(student)
+          return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} disabled={incompatible} key={student.id} onClick={() => toggleStudent(student.id)}>
+            <span className="choice-check" aria-hidden="true">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b><small>{archived ? '已归档，请移出班组后再保存' : loneGrade ? `${meta || '未设年级'} · 该年级仅1人` : incompatible ? `${meta || '未设年级'} · 仅限同年级合班` : meta || '在教学生'}</small></span>
           </button>
         })}</div>
         {formError && studentIds.length < 2 && <span className="field-error" role="alert">{formError}</span>}

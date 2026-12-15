@@ -2,6 +2,8 @@ const messages: Record<string, string> = {
   KNOWLEDGE_RETRIEVAL_UNAVAILABLE: '暂时没能核对机构规则，请稍后再试；这不代表没有相关规定。',
   KNOWLEDGE_EVIDENCE_STALE: '机构规则刚有变化，请重新查询后再确认。',
   LESSON_TIME_CONFLICT: '这个时间已有课程，请换个时间。',
+  GROUP_GRADE_MISMATCH: '班课不支持跨年级合班，请选择同年级学生。',
+  SUBJECT_GRADE_MISMATCH: '所选科目与学生年级不一致，请核对科目或学生。',
   STUDENT_NOT_FOUND: '这位学生已不存在，请重新选择。',
   SUBJECT_NOT_FOUND: '这个科目已不存在，请重新选择。',
   AGENT_CANDIDATE_NOT_FOUND: '这项待确认操作已找不到，请重新准备。',

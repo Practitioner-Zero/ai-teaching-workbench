@@ -1,7 +1,8 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { AlertCircle, Check, Repeat, Sparkles } from 'lucide-react'
 import type { AgentCandidate, AgentCatalogMutationCandidate, AgentConfirmationCandidate, AgentKnowledgeRuleCandidate, AgentLessonMutationCandidate, AgentRecurringScheduleCandidate } from '../../api/types'
 import { formatCompactMinutes } from '../../lib/format'
+import { currentDateTimeInTimeZone, isPastIso } from '../../lib/pastDate'
 
 export function formatAgentAnswer(answer: string) {
   const inline = (line: string) => line.split(/(\*\*[^*]+\*\*)/g).map((part, partIndex) =>
@@ -51,30 +52,48 @@ export function CandidateCard({ candidate, isPending, onExecute }: { candidate: 
   if (candidate.kind === 'RECURRING') return <RecurringCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
   if (candidate.kind === 'CONFIRMATION') return <ConfirmationCandidateCard candidate={candidate} isPending={isPending} onExecute={onExecute} />
   const { preview } = candidate
+  const [confirmingPast, setConfirmingPast] = useState(false)
   if (!preview) return null
   const students = preview.participants.map((student) => student.displayName).join('、')
   const isExecuted = candidate.status === 'EXECUTED'
+  const isPast = !isExecuted && isPastIso(preview.plannedStartAt)
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>排课建议</small><h2>{isExecuted ? '排课已创建' : '待你确认的排课'}</h2></span><CandidateBadge executed={isExecuted} /></div>
+    <div className="agent-candidate-heading"><span><small>排课建议</small><h2>{isExecuted ? '排课已创建' : isPast ? '待二次确认（过往日期）' : '待你确认的排课'}</h2></span><CandidateBadge executed={isExecuted} kind={isPast ? 'warning' : 'default'} /></div>
     <dl>
       <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>学生</dt><dd>{students}</dd></div>
       <div><dt>时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.plannedStartAt))}</dd></div>
       <div><dt>时长</dt><dd>{formatCompactMinutes(preview.plannedDurationMinutes)}</dd></div>
     </dl>
-    {!isExecuted && <><p>已通过当前学生、科目和时间冲突校验；确认时会再次校验。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在创建…' : '确认创建排课'}</button></>}
+    {!isExecuted && (isPast ? (() => {
+      const now = currentDateTimeInTimeZone()
+      return (
+        <div className="glass-confirm-inline is-warning" role="region" aria-label="补录过往排课二次确认">
+          <b>{confirmingPast ? '请二次确认：补录过往课程' : `提醒：时间早于当前（今天 ${now.date} ${now.time}）`}</b>
+          <p>请核对是否填错日期或时间；如果是补录已上完但忘记登记的课程，请点击二次确认创建。</p>
+          <div>
+            {confirmingPast ? <>
+              <button className="secondary-button compact" type="button" disabled={isPending} onClick={() => setConfirmingPast(false)}>暂不创建</button>
+              <button className="primary-button compact" type="button" disabled={isPending} onClick={onExecute}>{isPending ? '正在创建…' : '确认补录排课'}</button>
+            </> : <button className="primary-button compact" type="button" disabled={isPending} onClick={() => setConfirmingPast(true)}>确认是补录课程</button>}
+          </div>
+        </div>
+      )
+    })() : <><p>已通过当前学生、科目和时间冲突校验；确认时会再次校验。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending}>{isPending ? '正在创建…' : '确认创建排课'}</button></>)}
   </section>
 }
 
 function LessonMutationCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentLessonMutationCandidate; isPending: boolean; onExecute: () => void }) {
   const preview = candidate.preview
+  const [confirmingPast, setConfirmingPast] = useState(false)
   if (!preview) return null
   const isCancel = preview.type === 'CANCEL'
   const isExecuted = candidate.status === 'EXECUTED'
+  const isPastUpdate = !isExecuted && !isCancel && isPastIso(preview.after?.plannedStartAt)
   const beforeStudents = preview.before.participants.map((student) => student.displayName).join('、')
   const afterStudents = preview.after?.participants.map((student) => student.displayName).join('、')
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>课程调整</small><h2>{isExecuted ? (isCancel ? '课程已取消' : '课程已更新') : (isCancel ? '待你确认取消课程' : '待你确认更新课程')}</h2></span><CandidateBadge executed={isExecuted} kind={isCancel ? 'warning' : 'default'} /></div>
+    <div className="agent-candidate-heading"><span><small>课程调整</small><h2>{isExecuted ? (isCancel ? '课程已取消' : '课程已更新') : (isCancel ? '待你确认取消课程' : isPastUpdate ? '待二次确认（过往时间）' : '待你确认更新课程')}</h2></span><CandidateBadge executed={isExecuted} kind={isCancel || isPastUpdate ? 'warning' : 'default'} /></div>
     <dl>
       <div><dt>原课程</dt><dd>{preview.before.subject.name} · {beforeStudents}</dd></div>
       <div><dt>原时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.before.plannedStartAt))} · {formatCompactMinutes(preview.before.plannedDurationMinutes)}</dd></div>
@@ -82,7 +101,21 @@ function LessonMutationCandidateCard({ candidate, isPending, onExecute }: { cand
         ? <div><dt>取消原因</dt><dd>{preview.reason}</dd></div>
         : <><div><dt>新课程</dt><dd>{preview.after?.subject.name} · {afterStudents}</dd></div><div><dt>新时间</dt><dd>{preview.after ? <>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.after.plannedStartAt))} · {formatCompactMinutes(preview.after.plannedDurationMinutes)}</> : '课程信息未完整返回，请重新准备'}</dd></div></>}
     </dl>
-    {!isExecuted && <><p>确认时会再次检查课程是否有变化及时间是否冲突；已记录的课程不能在这里修改。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending || (!isCancel && !preview.after)}>{isPending ? '正在提交…' : isCancel ? '确认取消课程' : '确认更新课程'}</button></>}
+    {!isExecuted && (isPastUpdate ? (() => {
+      const now = currentDateTimeInTimeZone()
+      return (
+        <div className="glass-confirm-inline is-warning" role="region" aria-label="调整为过往时间二次确认">
+          <b>{confirmingPast ? '请二次确认：将课程调整至过往时间' : `提醒：新时间早于当前（今天 ${now.date} ${now.time}）`}</b>
+          <p>请确认不是说错日期或时间；如需调整为过往时间，请二次确认后提交。</p>
+          <div>
+            {confirmingPast ? <>
+              <button className="secondary-button compact" type="button" disabled={isPending} onClick={() => setConfirmingPast(false)}>暂不提交</button>
+              <button className="primary-button compact" type="button" disabled={isPending} onClick={onExecute}>{isPending ? '正在提交…' : '确认更新为过往时间'}</button>
+            </> : <button className="primary-button compact" type="button" disabled={isPending} onClick={() => setConfirmingPast(true)}>确认调整至过往时间</button>}
+          </div>
+        </div>
+      )
+    })() : <><p>确认时会再次检查课程是否有变化及时间是否冲突；已记录的课程不能在这里修改。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending || (!isCancel && !preview.after)}>{isPending ? '正在提交…' : isCancel ? '确认取消课程' : '确认更新课程'}</button></>)}
   </section>
 }
 
@@ -123,14 +156,16 @@ function statusLabel(status: string) {
 
 function RecurringCandidateCard({ candidate, isPending, onExecute }: { candidate: AgentRecurringScheduleCandidate; isPending: boolean; onExecute: () => void }) {
   const { preview } = candidate
+  const [confirmingPast, setConfirmingPast] = useState(false)
   if (!preview) return null
   const { schedule } = preview
   const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
   const students = preview.participants.map((student) => student.displayName).join('、')
   const isExecuted = candidate.status === 'EXECUTED'
   const hasConflicts = schedule.conflicts.length > 0
+  const pastCount = !isExecuted ? schedule.occurrences.filter((item) => isPastIso(item.plannedStartAt)).length : 0
   return <section className="agent-candidate-card">
-    <div className="agent-candidate-heading"><span><small>周期排课</small><h2>{isExecuted ? '周期排课已创建' : hasConflicts ? '周期排课存在冲突' : '待你确认的周期排课'}</h2></span><CandidateBadge executed={isExecuted} kind={hasConflicts ? 'warning' : 'recurring'} /></div>
+    <div className="agent-candidate-heading"><span><small>周期排课</small><h2>{isExecuted ? '周期排课已创建' : hasConflicts ? '周期排课存在冲突' : pastCount > 0 ? '待二次确认（含过往日期）' : '待你确认的周期排课'}</h2></span><CandidateBadge executed={isExecuted} kind={hasConflicts || pastCount > 0 ? 'warning' : 'recurring'} /></div>
     <dl>
       <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>学生</dt><dd>{students}</dd></div>
@@ -139,7 +174,21 @@ function RecurringCandidateCard({ candidate, isPending, onExecute }: { candidate
     </dl>
     {hasConflicts
       ? <p>发现 {schedule.conflicts.length} 处时间冲突，请调整后重新生成候选。</p>
-      : !isExecuted && <><p>确认后会再次检查时间冲突，并一次性创建 {schedule.occurrenceCount} 节独立课程。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending || !schedule.occurrences.length}>{isPending ? '正在创建…' : `确认创建 ${schedule.occurrenceCount} 节课程`}</button></>}
+      : !isExecuted && (pastCount > 0 ? (() => {
+        const now = currentDateTimeInTimeZone()
+        return (
+          <div className="glass-confirm-inline is-warning" role="region" aria-label="周期排课过往时间二次确认">
+            <b>{confirmingPast ? '请二次确认：补录包含过往时间的周期课' : `提醒：含 ${pastCount} 节早于当前（今天 ${now.date} ${now.time}）`}</b>
+            <p>请确认不是起止日期或时间填错；如果是补录往期课程，请二次确认后一次性创建 {schedule.occurrenceCount} 节课。</p>
+            <div>
+              {confirmingPast ? <>
+                <button className="secondary-button compact" type="button" disabled={isPending} onClick={() => setConfirmingPast(false)}>暂不创建</button>
+                <button className="primary-button compact" type="button" disabled={isPending || !schedule.occurrences.length} onClick={onExecute}>{isPending ? '正在创建…' : `确认补录 ${schedule.occurrenceCount} 节课`}</button>
+              </> : <button className="primary-button compact" type="button" disabled={isPending || !schedule.occurrences.length} onClick={() => setConfirmingPast(true)}>确认是补录往期课程</button>}
+            </div>
+          </div>
+        )
+      })() : <><p>确认后会再次检查时间冲突，并一次性创建 {schedule.occurrenceCount} 节独立课程。</p><button className="primary-button" type="button" onClick={onExecute} disabled={isPending || !schedule.occurrences.length}>{isPending ? '正在创建…' : `确认创建 ${schedule.occurrenceCount} 节课程`}</button></>)}
   </section>
 }
 

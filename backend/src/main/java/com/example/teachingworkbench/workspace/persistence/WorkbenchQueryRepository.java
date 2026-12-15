@@ -44,7 +44,7 @@ public class WorkbenchQueryRepository {
         mapper.findLessonGroups(workspaceId).forEach(row -> {
             LessonGroupAccumulator group = groups.computeIfAbsent(row.groupId(), id -> new LessonGroupAccumulator(id, row.groupName(), row.groupStatus()));
             if (row.studentId() != null) {
-                group.students.add(new StudentView(row.studentId(), row.displayName(), row.disambiguationNote(), row.studentStatus()));
+                group.students.add(new StudentView(row.studentId(), row.displayName(), row.grade(), row.disambiguationNote(), row.studentStatus()));
             }
         });
         return groups.values().stream().map(LessonGroupAccumulator::toView).toList();

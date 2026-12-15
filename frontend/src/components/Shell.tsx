@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { motion, useReducedMotion } from 'motion/react'
 import * as Popover from '@radix-ui/react-popover'
 import { CalendarDays, Check, ChartNoAxesColumnIncreasing, ChevronLeft, Palette, Sparkles, Sun, UserRound, Wifi, WifiOff } from 'lucide-react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
@@ -16,6 +17,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const isAgent = location.pathname === '/agent' && Boolean(workspaceId)
   const section = workspaceId ? location.pathname.split('/')[1] || 'today' : 'entry'
   const [theme] = useTheme()
+  const reduceMotion = useReducedMotion()
 
   useEffect(() => {
     screen.current?.scrollTo({ top: 0, behavior: 'instant' })
@@ -49,7 +51,17 @@ export function Shell({ children }: { children: ReactNode }) {
         <ThemePopoverButton />
       </header>
       <NetworkStatusBanner />
-      <main ref={screen} className="screen">{children}</main>
+      <main ref={screen} className="screen">
+        <motion.div
+          key={location.pathname}
+          className="screen-stage"
+          initial={reduceMotion ? false : { opacity: 0, y: 7 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduceMotion ? { duration: 0.01 } : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        >
+          {children}
+        </motion.div>
+      </main>
       {workspaceId && <nav className="bottom-nav" aria-label="主导航">
         <NavItem to="/" label="今日" icon={<Sun size={20} strokeWidth={1.85} />} active={location.pathname === '/'} />
         <NavItem to="/calendar" label="日历" icon={<CalendarDays size={20} strokeWidth={1.85} />} active={location.pathname === '/calendar'} />
@@ -112,10 +124,19 @@ export function BrandMark() {
 }
 
 function NavItem({ to, label, icon, active }: { to: string; label: string; icon: ReactNode; active: boolean }) {
+  const reduceMotion = useReducedMotion()
   return (
     <Link className={active ? 'nav-item active' : 'nav-item'} to={to} aria-current={active ? 'page' : undefined}>
+      {active && (
+        <motion.span
+          layoutId="nav-active-pill"
+          className="nav-active-pill"
+          aria-hidden="true"
+          transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 420, damping: 34, mass: 0.78 }}
+        />
+      )}
       <span className="nav-icon" aria-hidden="true">{icon}</span>
-      <span>{label}</span>
+      <span className="nav-label">{label}</span>
     </Link>
   )
 }

@@ -8,7 +8,9 @@ import type { CatalogStatus, StudentOption, SubjectOption } from '../../api/type
 import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStates'
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, TextArea, TextInput } from '../../components/FormControls'
+import { ValueSelect } from '../../components/ThemedControls'
 import { Header } from '../../components/Shell'
+import { formatStudentMeta, GRADE_OPTIONS } from '../../lib/grades'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 
 type CatalogKind = 'students' | 'subjects'
@@ -59,7 +61,8 @@ function CatalogGroup({ title, items, kind, onEdit, muted = false }: { title: st
   return <section className={muted ? 'catalog-group is-muted' : 'catalog-group'}><div className="catalog-group-heading"><div><span>{muted ? '历史资料' : '当前名单'}</span><h2>{title}</h2></div><b>{items.length}</b></div><div className="catalog-list catalog-list-v3">{items.map((item) => {
     const student = kind === 'students' ? item as StudentOption : undefined
     const name = student ? student.displayName : (item as SubjectOption).name
-    return <button type="button" key={item.id} onClick={() => onEdit(item)}><span className="catalog-monogram" aria-hidden="true">{name.slice(0, 1)}</span><span className="catalog-item-copy"><b>{name}</b><small>{student?.disambiguationNote || (item.status === 'ACTIVE' ? '可用于新排课' : '保留历史记录')}</small></span><span className="catalog-edit-label"><span>编辑</span><ChevronRight size={16} aria-hidden="true" /></span></button>
+    const studentMeta = student ? formatStudentMeta(student) : ''
+    return <button type="button" key={item.id} onClick={() => onEdit(item)}><span className="catalog-monogram" aria-hidden="true">{name.slice(0, 1)}</span><span className="catalog-item-copy"><b>{name}</b><small>{studentMeta || (item.status === 'ACTIVE' ? '可用于新排课' : '保留历史记录')}</small></span><span className="catalog-edit-label"><span>编辑</span><ChevronRight size={16} aria-hidden="true" /></span></button>
   })}</div></section>
 }
 
@@ -68,23 +71,25 @@ function CatalogEditorSheet({ kind, workspaceId, item, onClose }: { kind: Catalo
   const student = kind === 'students' && item ? item as StudentOption : undefined
   const subject = kind === 'subjects' && item ? item as SubjectOption : undefined
   const [name, setName] = useState('')
+  const [grade, setGrade] = useState('')
   const [note, setNote] = useState('')
   const [status, setStatus] = useState<CatalogStatus>('ACTIVE')
   const [formError, setFormError] = useState<string>()
 
   useEffect(() => {
     setName(student?.displayName ?? subject?.name ?? '')
+    setGrade(student?.grade ?? '')
     setNote(student?.disambiguationNote ?? '')
     setStatus(item?.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')
     setFormError(undefined)
-  }, [item, student?.disambiguationNote, student?.displayName, subject?.name])
+  }, [item, student?.disambiguationNote, student?.displayName, student?.grade, subject?.name])
 
   const mutation = useMutation({
     mutationFn: async () => {
       const normalizedName = name.trim()
       if (!normalizedName) throw new Error(kind === 'students' ? '请填写学生姓名' : '请填写科目名称')
       if (kind === 'students') {
-        const request = { displayName: normalizedName, disambiguationNote: note.trim() || undefined }
+        const request = { displayName: normalizedName, grade: grade.trim() || undefined, disambiguationNote: note.trim() || undefined }
         return student ? catalogApi.updateStudent(workspaceId, student.id, { ...request, status }) : catalogApi.createStudent(workspaceId, request)
       }
       return subject ? catalogApi.updateSubject(workspaceId, subject.id, { name: normalizedName, status }) : catalogApi.createSubject(workspaceId, { name: normalizedName })
@@ -95,5 +100,5 @@ function CatalogEditorSheet({ kind, workspaceId, item, onClose }: { kind: Catalo
 
   const isEditing = Boolean(item)
   const submit = (event: FormEvent) => { event.preventDefault(); setFormError(undefined); mutation.mutate() }
-  return <BottomSheet open={item !== undefined} title={`${isEditing ? '编辑' : '新增'}${kind === 'students' ? '学生' : '科目'}`} description={isEditing ? '修改会同步到后续排课，历史课程继续保留原记录' : '保存后可立即用于排课'} onClose={mutation.isPending ? () => undefined : onClose} footer={<button className="primary-button" type="submit" form="catalog-editor-form" disabled={mutation.isPending}>{mutation.isPending ? '正在保存…' : '保存资料'}</button>}><form className="form-grid" id="catalog-editor-form" onSubmit={submit} noValidate><Field label={kind === 'students' ? '学生姓名' : '科目名称'} error={!name.trim() && formError ? formError : undefined}><TextInput value={name} maxLength={100} placeholder={kind === 'students' ? '例如：王同学' : '例如：高中数学'} onChange={(event) => { setName(event.target.value); setFormError(undefined) }} autoFocus /></Field>{kind === 'students' && <Field label="备注（可选）" hint="用于区分同名学生，例如年级或班级。"><TextArea value={note} maxLength={255} placeholder="例如：高二、周末班" onChange={(event) => setNote(event.target.value)} /></Field>}{isEditing && <fieldset className="choice-field"><legend>使用状态</legend><div className="catalog-status-options"><button className={status === 'ACTIVE' ? 'active' : ''} type="button" onClick={() => setStatus('ACTIVE')}><b>启用</b><span>可用于新排课</span></button><button className={status === 'INACTIVE' ? 'active danger' : ''} type="button" onClick={() => setStatus('INACTIVE')}><b>停用</b><span>仅保留历史记录</span></button></div></fieldset>}{formError && name.trim() && <p className="form-submit-error" role="alert">{formError}</p>}</form></BottomSheet>
+  return <BottomSheet open={item !== undefined} title={`${isEditing ? '编辑' : '新增'}${kind === 'students' ? '学生' : '科目'}`} description={isEditing ? '修改会同步到后续排课，历史课程继续保留原记录' : '保存后可立即用于排课'} onClose={mutation.isPending ? () => undefined : onClose} footer={<button className="primary-button" type="submit" form="catalog-editor-form" disabled={mutation.isPending}>{mutation.isPending ? '正在保存…' : '保存资料'}</button>}><form className="form-grid" id="catalog-editor-form" onSubmit={submit} noValidate><Field label={kind === 'students' ? '学生姓名' : '科目名称'} error={!name.trim() && formError ? formError : undefined}><TextInput value={name} maxLength={100} placeholder={kind === 'students' ? '例如：王同学' : '例如：英语 / 数学'} onChange={(event) => { setName(event.target.value); setFormError(undefined) }} autoFocus /></Field>{kind === 'students' && <Field label="年级（选填）" hint="设置年级后，班课与常用班组会自动按同年级约束，避免跨年级混班。"><ValueSelect value={grade} onValueChange={setGrade}><option value="">暂不设置年级</option>{GRADE_OPTIONS.map((option) => <option value={option} key={option}>{option}</option>)}{grade && !GRADE_OPTIONS.includes(grade as (typeof GRADE_OPTIONS)[number]) && <option value={grade}>{grade}</option>}</ValueSelect></Field>}{kind === 'students' && <Field label="备注（可选）" hint="用于区分同名学生，例如班级或上课习惯。"><TextArea value={note} maxLength={255} placeholder="例如：周末班、实验班" onChange={(event) => setNote(event.target.value)} /></Field>}{isEditing && <fieldset className="choice-field"><legend>使用状态</legend><div className="catalog-status-options"><button className={status === 'ACTIVE' ? 'active' : ''} type="button" onClick={() => setStatus('ACTIVE')}><b>启用</b><span>可用于新排课</span></button><button className={status === 'INACTIVE' ? 'active danger' : ''} type="button" onClick={() => setStatus('INACTIVE')}><b>停用</b><span>仅保留历史记录</span></button></div></fieldset>}{formError && name.trim() && <p className="form-submit-error" role="alert">{formError}</p>}</form></BottomSheet>
 }

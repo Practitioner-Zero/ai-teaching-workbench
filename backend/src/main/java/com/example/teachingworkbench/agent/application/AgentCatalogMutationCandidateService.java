@@ -90,9 +90,9 @@ public class AgentCatalogMutationCandidateService {
     private UUID executeCommand(UUID workspaceId, CatalogMutationCommand command) {
         return switch (command.type()) {
             case CREATE_STUDENT -> workbenchService.createStudent(workspaceId,
-                    new CreateStudentRequest(command.displayName(), command.disambiguationNote())).id();
+                    new CreateStudentRequest(command.displayName(), command.grade(), command.disambiguationNote())).id();
             case UPDATE_STUDENT -> workbenchService.updateStudent(workspaceId, command.targetId(),
-                    new UpdateStudentRequest(command.displayName(), command.disambiguationNote(), command.status())).id();
+                    new UpdateStudentRequest(command.displayName(), command.grade(), command.disambiguationNote(), command.status())).id();
             case CREATE_SUBJECT -> workbenchService.createSubject(workspaceId, new CreateSubjectRequest(command.subjectName())).id();
             case UPDATE_SUBJECT -> workbenchService.updateSubject(workspaceId, command.targetId(),
                     new UpdateSubjectRequest(command.subjectName(), command.status())).id();
@@ -103,12 +103,12 @@ public class AgentCatalogMutationCandidateService {
         BootstrapResponse bootstrap = workbenchService.getBootstrap(workspaceId);
         return switch (command.type()) {
             case CREATE_STUDENT -> new CatalogMutationCandidatePreview(command.type(), "学生", null,
-                    studentDisplay(command.displayName(), command.disambiguationNote()), null, "ACTIVE");
+                    studentDisplay(command.displayName(), command.grade(), command.disambiguationNote()), null, "ACTIVE");
             case UPDATE_STUDENT -> {
                 StudentView current = bootstrap.students().stream().filter(item -> item.id().equals(command.targetId())).findFirst()
                         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "STUDENT_NOT_FOUND", "学生不存在", Map.of()));
-                yield new CatalogMutationCandidatePreview(command.type(), "学生", studentDisplay(current.displayName(), current.disambiguationNote()),
-                        studentDisplay(command.displayName(), command.disambiguationNote()), current.status(), command.status().name());
+                yield new CatalogMutationCandidatePreview(command.type(), "学生", studentDisplay(current.displayName(), current.grade(), current.disambiguationNote()),
+                        studentDisplay(command.displayName(), command.grade(), command.disambiguationNote()), current.status(), command.status().name());
             }
             case CREATE_SUBJECT -> new CatalogMutationCandidatePreview(command.type(), "科目", null, command.subjectName(), null, "ACTIVE");
             case UPDATE_SUBJECT -> {
@@ -133,19 +133,24 @@ public class AgentCatalogMutationCandidateService {
 
     private String encode(CatalogMutationCommand command) {
         return String.join("|", command.type().name(), nullableUuid(command.targetId()), encodeText(command.displayName()),
-                encodeText(command.disambiguationNote()), encodeText(command.subjectName()), command.status() == null ? "" : command.status().name());
+                encodeText(command.disambiguationNote()), encodeText(command.subjectName()),
+                command.status() == null ? "" : command.status().name(), encodeText(command.grade()));
     }
 
     private CatalogMutationCommand decode(String payload) {
         String[] parts = payload.split("\\|", -1);
-        if (parts.length != 6) throw new IllegalStateException("目录维护候选数据无法解析");
+        if (parts.length != 6 && parts.length != 7) throw new IllegalStateException("目录维护候选数据无法解析");
+        String grade = parts.length == 7 ? decodeText(parts[6]) : null;
         return new CatalogMutationCommand(CatalogMutationType.valueOf(parts[0]), parts[1].isBlank() ? null : UUID.fromString(parts[1]),
-                decodeText(parts[2]), decodeText(parts[3]), decodeText(parts[4]), parts[5].isBlank() ? null : CatalogStatus.valueOf(parts[5]));
+                decodeText(parts[2]), grade, decodeText(parts[3]), decodeText(parts[4]), parts[5].isBlank() ? null : CatalogStatus.valueOf(parts[5]));
     }
 
     private String nullableUuid(UUID value) { return value == null ? "" : value.toString(); }
     private String encodeText(String value) { return value == null ? "" : Base64.getUrlEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)); }
     private String decodeText(String value) { return value.isBlank() ? null : new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8); }
     private boolean blank(String value) { return value == null || value.isBlank(); }
-    private String studentDisplay(String name, String note) { return blank(note) ? name : name + "（" + note + "）"; }
+    private String studentDisplay(String name, String grade, String note) {
+        String meta = blank(grade) ? (blank(note) ? "" : note) : (blank(note) ? grade : grade + " · " + note);
+        return meta.isEmpty() ? name : name + "（" + meta + "）";
+    }
 }

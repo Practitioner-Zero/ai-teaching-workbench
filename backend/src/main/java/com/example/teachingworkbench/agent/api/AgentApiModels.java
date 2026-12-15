@@ -191,9 +191,19 @@ public final class AgentApiModels {
             @NotNull CatalogMutationType type,
             UUID targetId,
             @Size(max = 100) String displayName,
+            @Size(max = 32) String grade,
             @Size(max = 255) String disambiguationNote,
             @Size(max = 100) String subjectName,
             WorkbenchApiModels.CatalogStatus status) {
+        public CatalogMutationCommand(
+                CatalogMutationType type,
+                UUID targetId,
+                String displayName,
+                String disambiguationNote,
+                String subjectName,
+                WorkbenchApiModels.CatalogStatus status) {
+            this(type, targetId, displayName, null, disambiguationNote, subjectName, status);
+        }
     }
 
     public record CreateCatalogMutationCandidateRequest(

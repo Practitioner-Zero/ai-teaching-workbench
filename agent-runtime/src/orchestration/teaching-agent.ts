@@ -214,35 +214,35 @@ async function createTeachingQueryAgent(
     },
   );
   const createStudentCandidate = tool(
-    async ({ displayName, disambiguationNote }) => JSON.stringify({
+    async ({ displayName, grade, disambiguationNote }) => JSON.stringify({
       kind: "CATALOG_MUTATION_CANDIDATE",
       candidate: await observeTool(traceId, workspaceId, "create_student_candidate", () => backendRequest<CatalogMutationCandidatePayload>(
         `/api/workspaces/${workspaceId}/agent/catalog-mutation-candidates`, {
           method: "POST",
-          body: JSON.stringify({ command: { type: "CREATE_STUDENT", displayName, disambiguationNote }, sourceMessage, idempotencyKey: candidateKey(requestId, "create-student", { displayName, disambiguationNote }) }),
+          body: JSON.stringify({ command: { type: "CREATE_STUDENT", displayName, grade, disambiguationNote }, sourceMessage, idempotencyKey: candidateKey(requestId, "create-student", { displayName, grade, disambiguationNote }) }),
         },
       )),
     }),
     {
       name: "create_student_candidate",
-      description: "为新增一名学生生成待确认候选，不会直接创建。调用前必须读取 get_workspace_catalog；姓名不明确时必须先追问。",
-      schema: z.object({ displayName: z.string().trim().min(1).max(100), disambiguationNote: z.string().trim().max(255).optional() }),
+      description: "为新增一名学生生成待确认候选，不会直接创建。调用前必须读取 get_workspace_catalog；姓名不明确时必须先追问。可选带入年级（如初三、高二）。",
+      schema: z.object({ displayName: z.string().trim().min(1).max(100), grade: z.string().trim().max(32).optional(), disambiguationNote: z.string().trim().max(255).optional() }),
     },
   );
   const updateStudentCandidate = tool(
-    async ({ studentId, displayName, disambiguationNote, status }) => JSON.stringify({
+    async ({ studentId, displayName, grade, disambiguationNote, status }) => JSON.stringify({
       kind: "CATALOG_MUTATION_CANDIDATE",
       candidate: await observeTool(traceId, workspaceId, "update_student_candidate", () => backendRequest<CatalogMutationCandidatePayload>(
         `/api/workspaces/${workspaceId}/agent/catalog-mutation-candidates`, {
           method: "POST",
-          body: JSON.stringify({ command: { type: "UPDATE_STUDENT", targetId: studentId, displayName, disambiguationNote, status }, sourceMessage, idempotencyKey: candidateKey(requestId, "update-student", { studentId, displayName, disambiguationNote, status }) }),
+          body: JSON.stringify({ command: { type: "UPDATE_STUDENT", targetId: studentId, displayName, grade, disambiguationNote, status }, sourceMessage, idempotencyKey: candidateKey(requestId, "update-student", { studentId, displayName, grade, disambiguationNote, status }) }),
         },
       )),
     }),
     {
       name: "update_student_candidate",
-      description: "为改名、修改备注、归档或启用一名学生生成待确认候选。调用前必须读取 get_workspace_catalog，且 studentId、改后姓名和目标状态都必须来自明确输入或目录原值。",
-      schema: z.object({ studentId: z.string().uuid(), displayName: z.string().trim().min(1).max(100), disambiguationNote: z.string().trim().max(255).optional(), status: z.enum(["ACTIVE", "INACTIVE"]) }),
+      description: "为改名、修改年级/备注、归档或启用一名学生生成待确认候选。调用前必须读取 get_workspace_catalog，且 studentId、改后姓名和目标状态都必须来自明确输入或目录原值。",
+      schema: z.object({ studentId: z.string().uuid(), displayName: z.string().trim().min(1).max(100), grade: z.string().trim().max(32).optional(), disambiguationNote: z.string().trim().max(255).optional(), status: z.enum(["ACTIVE", "INACTIVE"]) }),
     },
   );
   const createSubjectCandidate = tool(
@@ -337,7 +337,7 @@ async function createTeachingQueryAgent(
       "涉及数字必须调用 get_teaching_summary，不能自行计算、猜测或把课程计划当作已确认课时。",
       "课酬合计为 null 表示尚未全部确定；只能把 knownPerformancePayFen 说明为已确定部分，并提示 unresolvedPayLessons 仍待核对，不能把未知课酬说成 0 或完整总额。",
       "生成排课候选前，先调用 get_workspace_catalog。仅在学生、科目、开始时间、时长和授课形式都明确时调用 create_lesson_candidate；候选生成后告诉教师必须在界面点击确认，不能声称课程已创建。",
-      "排课或澄清时，如果教师已说出相对日期（如今天、明天、后天、大后天、本周X、下周X）或口语时间点（如晚上7点、上午9点半、19点），必须结合当前日期直接换算为确切日期/时间，严禁在 request_clarification 表单中重复询问日期或时间；周期排课中提到‘排4周/排一个月/到月底’等也必须结合当前日期直接推算起止日期。若仍有多个必填字段缺失（单次排课：学生、科目、授课形式、日期、时间、时长；周期排课：学生、科目、授课形式、开始日期、结束日期、每周重复日、开始时间、时长），必须将所有缺失字段合并到同一张 request_clarification 表单里一次性让教师补齐，严禁分多轮挤牙膏式追问。",
+      "排课或澄清时，如果教师已说出相对日期（如今天、明天、后天、大后天、本周X、下周X）或口语时间点（如晚上7点、上午9点半、19点），必须结合当前日期直接换算为确切日期/时间，严禁在 request_clarification 表单中重复询问日期或时间；如果教师已明确说出科目且目录中唯一匹配，严禁重复询问科目；如果教师要排的日期早于今天，在生成候选时必须明确提醒该日期早于今天，请确认是补录过往课程而非说错日期；周期排课中提到‘排4周/排一个月/到月底’等也必须结合当前日期直接推算起止日期。班课仅限同年级学生一起上课，禁止将不同年级的学生排入同一节班课。若仍有多个必填字段缺失（单次排课：授课形式、科目、学生、日期、时间、时长；周期排课：授课形式、科目、学生、开始日期、结束日期、每周重复日、开始时间、时长），必须将所有缺失字段合并到同一张 request_clarification 表单里一次性让教师补齐，严禁分多轮挤牙膏式追问。",
       role === 'schedule' ? '准备单次或周期排课时，用户提到的姓名不在目录或有同名，先单独调用 resolve_schedule_student，不能用其他学生替代。收到已核验的学生 ID 后必须用于原排课，不要再次确认同一名学生。' : '',
       "改课或取消课程前必须先调用 get_scheduled_lessons，且只能修改该工具返回的 SCHEDULED 课程。改课时，如果教师没有明确所有变更字段，保留工具返回的原值；取消时必须有明确原因。生成候选后必须提示教师点击确认，确认时后端会再次校验课程版本、学生/科目状态和时间冲突。已确认课程不能通过此能力修改或取消。",
       "生成课后确认候选前，先调用 get_pending_lessons。只有课程、实际上课结果、实际时长、到课学生和教师确认人数都明确时才能调用 create_confirmation_candidate；必须使用工具返回的 lessonId、expectedVersion 和学生 ID。",

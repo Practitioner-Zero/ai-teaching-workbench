@@ -253,7 +253,7 @@ function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPe
         <div className="salary-hero-main">
           <div>
             <p className="salary-hero-label">预计本月合计</p>
-            <strong className="salary-hero-total">{formatCurrencyFen(summary.estimatedTotalFen)}</strong>
+            <strong className={`salary-hero-total${summary.estimatedTotalFen == null ? ' is-text' : ''}`}>{formatCurrencyFen(summary.estimatedTotalFen)}</strong>
             {summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && (
               <button className="primary-button compact salary-confirm-inline" type="button" onClick={onConfirmBaseSalary}>确认底薪</button>
             )}
