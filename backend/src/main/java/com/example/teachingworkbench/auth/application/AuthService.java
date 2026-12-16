@@ -29,23 +29,70 @@ public class AuthService {
     private final AppUserRepository users;
     private final UserSessionRepository sessions;
     private final TeacherWorkspaceRepository workspaces;
+    private final EmailVerificationService emailVerification;
+    private final boolean requireEmailVerification;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
 
-    public AuthService(AppUserRepository users, UserSessionRepository sessions, TeacherWorkspaceRepository workspaces) {
-        this.users = users; this.sessions = sessions; this.workspaces = workspaces;
+    public AuthService(
+            AppUserRepository users,
+            UserSessionRepository sessions,
+            TeacherWorkspaceRepository workspaces,
+            EmailVerificationService emailVerification,
+            @org.springframework.beans.factory.annotation.Value("${app.auth.require-email-verification:false}") boolean requireEmailVerification) {
+        this.users = users;
+        this.sessions = sessions;
+        this.workspaces = workspaces;
+        this.emailVerification = emailVerification;
+        this.requireEmailVerification = requireEmailVerification;
+    }
+
+    public boolean isEmailVerificationRequired() {
+        return requireEmailVerification;
     }
 
     @Transactional
     public AuthResult register(String username, String password) {
+        return register(username, password, null, null);
+    }
+
+    @Transactional
+    public AuthResult register(String username, String password, String rawEmail, String emailCode) {
         String normalized = normalizeUsername(username);
+        boolean hasEmail = rawEmail != null && !rawEmail.isBlank();
+        String verifiedEmail = null;
+        if (requireEmailVerification || hasEmail) {
+            if (!hasEmail) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "EMAIL_REQUIRED", "注册账号请先填写邮箱并完成验证");
+            }
+            verifiedEmail = emailVerification.verifyAndConsume(rawEmail, EmailVerificationService.PURPOSE_REGISTER, emailCode);
+        }
         users.lockRegistration();
         if (users.findByUsername(normalized) != null) throw conflict("USERNAME_EXISTS", "用户名已存在");
+        if (verifiedEmail != null && users.findByEmail(verifiedEmail) != null) throw conflict("EMAIL_EXISTS", "该邮箱已绑定其他账号");
         boolean firstUser = users.countUsers() == 0;
-        AppUserEntity user = new AppUserEntity(UUID.randomUUID(), normalized, passwordEncoder.encode(password), "ACTIVE");
-        try { users.insert(user); } catch (DuplicateKeyException ex) { throw conflict("USERNAME_EXISTS", "用户名已存在"); }
+        AppUserEntity user = new AppUserEntity(
+                UUID.randomUUID(), normalized, passwordEncoder.encode(password), "ACTIVE",
+                verifiedEmail, verifiedEmail != null);
+        try { users.insert(user); } catch (DuplicateKeyException ex) { throw conflict("USERNAME_EXISTS", "用户名或邮箱已存在"); }
         if (firstUser) workspaces.claimAllUnowned(user.getId());
         return new AuthResult(user, issueSession(user.getId()));
+    }
+
+    @Transactional
+    public AppUserEntity bindEmail(UUID userId, String rawEmail, String code) {
+        AppUserEntity user = users.selectById(userId);
+        if (user == null || !"ACTIVE".equals(user.getStatus())) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "请先登录");
+        }
+        String verifiedEmail = emailVerification.verifyAndConsume(rawEmail, EmailVerificationService.PURPOSE_BIND, code);
+        AppUserEntity existing = users.findByEmail(verifiedEmail);
+        if (existing != null && !existing.getId().equals(userId)) {
+            throw conflict("EMAIL_EXISTS", "该邮箱已绑定其他账号");
+        }
+        user.bindEmail(verifiedEmail);
+        try { users.updateById(user); } catch (DuplicateKeyException ex) { throw conflict("EMAIL_EXISTS", "该邮箱已绑定其他账号"); }
+        return user;
     }
 
     @Transactional

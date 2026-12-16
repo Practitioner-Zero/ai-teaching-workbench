@@ -85,9 +85,12 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 }
 
 export const authApi = {
+  config: (signal?: AbortSignal) => apiRequest<AuthConfig>('/api/auth/config', { signal }),
   me: (signal?: AbortSignal) => apiRequest<AuthMe>('/api/auth/me', { signal }),
   login: (request: AuthCredentials) => apiRequest<AuthMe>('/api/auth/login', { method: 'POST', body: JSON.stringify(request) }),
   register: (request: AuthCredentials) => apiRequest<AuthMe>('/api/auth/register', { method: 'POST', body: JSON.stringify(request) }),
+  sendEmailCode: (email: string, purpose: 'REGISTER' | 'BIND') => apiRequest<SendEmailCodeResponse>('/api/auth/email/send-code', { method: 'POST', body: JSON.stringify({ email, purpose }) }),
+  bindEmail: (email: string, code: string) => apiRequest<AuthMe>('/api/auth/email/bind', { method: 'POST', body: JSON.stringify({ email, code }) }),
   logout: () => apiRequest<void>('/api/auth/logout', { method: 'POST' }),
 }
 
@@ -360,8 +363,10 @@ import type {
   KnowledgeSyncResult,
   KnowledgeSearchTestResult,
   KnowledgeDocumentParseResult,
+  AuthConfig,
   AuthMe,
   AuthCredentials,
+  SendEmailCodeResponse,
   CreateLessonGroupRequest,
   LessonGroupView,
   UpdateLessonGroupRequest,

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Post, Headers, Res } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Post, Headers, Req, Res } from '@nestjs/common';
 import { AgentService } from './agent.service.js';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
@@ -42,8 +42,16 @@ export class AgentController {
     @Headers('x-custom-llm-base-url') customBaseUrl: string | undefined,
     @Headers('x-custom-llm-model') customModelName: string | undefined,
     @Headers('x-custom-llm-api-key') customApiKey: string | undefined,
+    @Req() request: any,
     @Res() response: any,
   ) {
+    const forwardedFor = request?.headers?.['x-forwarded-for'];
+    const clientIp = (typeof forwardedFor === 'string' && forwardedFor.trim()
+      ? forwardedFor.split(',')[0].trim()
+      : (typeof request?.headers?.['x-real-ip'] === 'string' && request.headers['x-real-ip'].trim())
+        || request?.ip
+        || request?.raw?.socket?.remoteAddress
+        || undefined);
     const customModelResult = parseCustomModelHeaders({ baseUrl: customBaseUrl, model: customModelName, apiKey: customApiKey });
     if (customModelResult.error) {
       return response.code(400).send({ code: 'INVALID_CUSTOM_MODEL_CONFIG', message: customModelResult.error, traceId: crypto.randomUUID() });
@@ -60,7 +68,7 @@ export class AgentController {
       if (!output.write(encodeSse(chunk))) await once(output, 'drain', { signal: controller.signal });
     };
     try {
-      const result = await this.agentService.handleChat(body, { requestedWith, cookie }, {
+      const result = await this.agentService.handleChat(body, { requestedWith, cookie, clientIp }, {
         signal: controller.signal,
         customModel: customModelResult.config,
         onStart: () => {
@@ -111,13 +119,21 @@ export class AgentController {
     @Headers('x-custom-llm-base-url') customBaseUrl: string | undefined,
     @Headers('x-custom-llm-model') customModelName: string | undefined,
     @Headers('x-custom-llm-api-key') customApiKey: string | undefined,
+    @Req() request: any,
     @Res() response: any,
   ) {
+    const forwardedFor = request?.headers?.['x-forwarded-for'];
+    const clientIp = (typeof forwardedFor === 'string' && forwardedFor.trim()
+      ? forwardedFor.split(',')[0].trim()
+      : (typeof request?.headers?.['x-real-ip'] === 'string' && request.headers['x-real-ip'].trim())
+        || request?.ip
+        || request?.raw?.socket?.remoteAddress
+        || undefined);
     const customModelResult = parseCustomModelHeaders({ baseUrl: customBaseUrl, model: customModelName, apiKey: customApiKey });
     if (customModelResult.error) {
       return response.code(400).send({ code: 'INVALID_CUSTOM_MODEL_CONFIG', message: customModelResult.error, traceId: crypto.randomUUID() });
     }
-    const result = await this.agentService.handleChat(body, { requestedWith, cookie }, { customModel: customModelResult.config });
+    const result = await this.agentService.handleChat(body, { requestedWith, cookie, clientIp }, { customModel: customModelResult.config });
     return response.code(result.status).send(result.body);
   }
 

@@ -51,25 +51,76 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [email, setEmail] = useState('')
+  const [emailCode, setEmailCode] = useState('')
+  const [cooldown, setCooldown] = useState(0)
+  const [sendingCode, setSendingCode] = useState(false)
+  const [codeNotice, setCodeNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({})
+  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string; email?: string; emailCode?: string }>({})
   const [passwordVisible, setPasswordVisible] = useState(false)
   const form = useRef<HTMLFormElement>(null)
+  const configQuery = useQuery({ queryKey: ['auth', 'config'], queryFn: ({ signal }) => authApi.config(signal), retry: false, staleTime: 60_000 })
+  const emailRequired = configQuery.data?.emailVerificationRequired === true
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = window.setInterval(() => setCooldown((c) => (c > 1 ? c - 1 : 0)), 1000)
+    return () => window.clearInterval(timer)
+  }, [cooldown])
+
+  async function handleSendCode() {
+    if (sendingCode || cooldown > 0) return
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setFieldErrors((current) => ({ ...current, email: '请填写有效的 QQ / 163 等常用邮箱。' }))
+      return
+    }
+    setSendingCode(true)
+    setMessage('')
+    setCodeNotice('')
+    setFieldErrors((current) => ({ ...current, email: undefined, emailCode: undefined }))
+    try {
+      const res = await authApi.sendEmailCode(trimmedEmail, 'REGISTER')
+      setCooldown(res.cooldownSeconds)
+      setCodeNotice(res.devCode
+        ? `验证码已生成（本地测试码：${res.devCode}）`
+        : `6 位验证码已发送至 ${res.maskedEmail}，10 分钟内有效。`)
+    } catch (requestError) {
+      setMessage(authErrorMessage(requestError))
+    } finally {
+      setSendingCode(false)
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault(); setMessage(''); setFieldErrors({})
     const normalizedUsername = username.trim()
-    const nextErrors = {
+    const normalizedEmail = email.trim()
+    const normalizedCode = emailCode.trim()
+    const needEmailCheck = mode === 'register' && (emailRequired || normalizedEmail.length > 0)
+    const nextErrors: { username?: string; password?: string; email?: string; emailCode?: string } = {
       ...(normalizedUsername.length < 3 ? { username: '用户名至少需要 3 个字符。' } : {}),
       ...(password.length < 8 ? { password: '密码至少需要 8 个字符。' } : {}),
+      ...(needEmailCheck && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ? { email: '请填写有效的常用邮箱地址。' } : {}),
+      ...(needEmailCheck && !/^\d{6}$/.test(normalizedCode) ? { emailCode: '请输入 6 位数字邮箱验证码。' } : {}),
     }
-    if (nextErrors.username || nextErrors.password) {
+    if (nextErrors.username || nextErrors.password || nextErrors.email || nextErrors.emailCode) {
       setFieldErrors(nextErrors)
       requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus())
       return
     }
     setBusy(true)
-    try { await (mode === 'login' ? onLogin({ username: normalizedUsername, password }) : onRegister({ username: normalizedUsername, password })) }
+    try {
+      await (mode === 'login'
+        ? onLogin({ username: normalizedUsername, password })
+        : onRegister({
+            username: normalizedUsername,
+            password,
+            ...(normalizedEmail ? { email: normalizedEmail, emailCode: normalizedCode } : {}),
+          }))
+    }
     catch (requestError) { setMessage(authErrorMessage(requestError)) }
     finally { setBusy(false) }
   }
@@ -186,6 +237,51 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
               ? <small className="auth-field-error" id="auth-password-error" role="alert">{fieldErrors.password}</small>
               : <small className="auth-field-hint">{isLogin ? '至少 8 位字符' : '设一个 8 位以上的顺手密码'}</small>}
           </label>
+          {!isLogin && (
+            <>
+              <label className={fieldErrors.email ? 'auth-field has-error' : 'auth-field'}>
+                <span className="auth-field-label">常用邮箱{emailRequired ? '（必填）' : '（推荐绑定）'}</span>
+                <TextField.Root
+                  className="auth-text-field"
+                  type="email"
+                  value={email}
+                  onChange={event => { setEmail(event.target.value); setFieldErrors(current => ({ ...current, email: undefined })) }}
+                  autoComplete="email"
+                  placeholder="支持 QQ / 163 等常用邮箱（不支持临时邮箱）"
+                  maxLength={255}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                />
+                {fieldErrors.email && <small className="auth-field-error" role="alert">{fieldErrors.email}</small>}
+              </label>
+              {(emailRequired || email.trim().length > 0) && (
+                <label className={fieldErrors.emailCode ? 'auth-field has-error' : 'auth-field'}>
+                  <span className="auth-field-label">邮箱验证码</span>
+                  <span className="auth-code-row">
+                    <TextField.Root
+                      className="auth-text-field"
+                      inputMode="numeric"
+                      value={emailCode}
+                      onChange={event => { setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6)); setFieldErrors(current => ({ ...current, emailCode: undefined })) }}
+                      placeholder="6 位数字验证码"
+                      maxLength={6}
+                      aria-invalid={Boolean(fieldErrors.emailCode)}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button compact auth-send-code"
+                      disabled={sendingCode || cooldown > 0 || busy}
+                      onClick={() => void handleSendCode()}
+                    >
+                      {sendingCode ? '发送中…' : cooldown > 0 ? `${cooldown}s 后重发` : '获取验证码'}
+                    </button>
+                  </span>
+                  {fieldErrors.emailCode
+                    ? <small className="auth-field-error" role="alert">{fieldErrors.emailCode}</small>
+                    : codeNotice ? <small className="auth-field-hint">{codeNotice}</small> : null}
+                </label>
+              )}
+            </>
+          )}
           {(message || error !== undefined) && <div className="inline-error" role="alert">{message || authErrorMessage(error)}</div>}
           <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在打开…' : isLogin ? '进入课间' : '建好账号，马上开始'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
         </form>
@@ -194,7 +290,7 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
           <span>一键免注册体验（演示工作台）</span>
         </button>
         <p className="auth-privacy"><ShieldCheck size={14} aria-hidden="true" />排课与收入明细仅自己可见，安心记录</p>
-        <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setFieldErrors({}); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>
+        <footer className="auth-footer"><span>{isLogin ? '还没有账号？' : '已经有账号？'}</span><button className="text-button" type="button" onClick={() => { setMode(isLogin ? 'register' : 'login'); setMessage(''); setCodeNotice(''); setFieldErrors({}); setPasswordVisible(false) }}>{isLogin ? '创建账号' : '返回登录'}</button></footer>
       </section>
     </main>
   )

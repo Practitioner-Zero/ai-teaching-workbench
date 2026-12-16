@@ -39,8 +39,9 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         if (!enabled || !request.getRequestURI().startsWith(request.getContextPath() + "/api/")) { chain.doFilter(request, response); return; }
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        if (path.equals("/api/auth/login") || path.equals("/api/auth/register")) {
-            // 登录和注册本身不依赖已有会话，也不应要求浏览器/Android WebView 注入自定义请求头。
+        if (path.equals("/api/auth/login") || path.equals("/api/auth/register")
+                || path.equals("/api/auth/config") || path.equals("/api/auth/email/send-code")) {
+            // 登录、注册、配置查询和邮箱验证码发送不依赖已有会话。
             chain.doFilter(request, response); return;
         }
         if (path.matches("/api/agent/worker-dispatches/[0-9a-fA-F-]{36}/(claim|renew|finish)")

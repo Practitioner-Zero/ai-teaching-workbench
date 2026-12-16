@@ -2241,6 +2241,40 @@ body {
   font-size: 13px;
   color: #fff6df;
 }
+.auth-code-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.auth-send-code {
+  white-space: nowrap;
+  min-height: 40px;
+}
+.account-email-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.account-email-bind {
+  margin-top: 8px;
+}
+.account-email-bind-form {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .18);
+}
+.account-email-bind-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 
 /* 薪资规则页 */
 .app-shell .rule-current-card {

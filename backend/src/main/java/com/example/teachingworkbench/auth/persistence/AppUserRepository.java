@@ -10,6 +10,8 @@ import java.util.UUID;
 public interface AppUserRepository extends BaseMapper<AppUserEntity> {
     @Select("SELECT * FROM app_user WHERE username = #{username}")
     AppUserEntity findByUsername(@Param("username") String username);
+    @Select("SELECT * FROM app_user WHERE lower(email) = lower(#{email})")
+    AppUserEntity findByEmail(@Param("email") String email);
     @Select("SELECT COUNT(*) FROM app_user")
     long countUsers();
 

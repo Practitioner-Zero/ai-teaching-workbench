@@ -1,5 +1,6 @@
 import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { ControlUnavailable, type Admission } from '../infrastructure/redis-control.js';
+import { createMemoryQuotaGuard, type QuotaGuard } from '../infrastructure/quota-guard.js';
 import { traceOperation } from '../infrastructure/telemetry.js';
 import { z } from "zod";
 import { ConversationSessionStore, type ConversationTurn } from "../context/session-store.js";
@@ -28,23 +29,16 @@ export class AgentService implements OnModuleDestroy {
   private readonly requestInputs = new Map<string, { expiresAt: number; fingerprint: string }>();
   private readonly questions = new Map<string, PendingQuestion>();
   private readonly logEvent: AgentEventLogger;
-  private dailyCounter = { date: '', count: 0 };
-
-  private checkDailyQuota(): boolean {
-    const limit = this.options.dailyRequestLimit ?? 0;
-    if (limit <= 0) return true;
-    const today = new Date().toISOString().slice(0, 10);
-    if (this.dailyCounter.date !== today) {
-      this.dailyCounter = { date: today, count: 0 };
-    }
-    if (this.dailyCounter.count >= limit) return false;
-    this.dailyCounter.count += 1;
-    return true;
-  }
+  private readonly quotaGuard: QuotaGuard;
 
   constructor(@Inject(AGENT_SERVICE_OPTIONS) private readonly options: AgentServiceOptions) {
     this.sessions = options.sessions ?? new ConversationSessionStore();
     this.logEvent = options.logEvent ?? (() => undefined);
+    this.quotaGuard = options.quotaGuard ?? createMemoryQuotaGuard({
+      globalDailyLimit: options.dailyRequestLimit ?? 0,
+      workspaceDailyLimit: options.workspaceDailyRequestLimit ?? 0,
+      ipRequestsPerMinute: options.ipRequestsPerMinute ?? 0,
+    });
   }
 
   async readiness() {
@@ -55,13 +49,20 @@ export class AgentService implements OnModuleDestroy {
 
   async onModuleDestroy() {
     try { await this.options.taskGateway?.close(); }
-    finally { await this.options.redisControl?.close(); }
+    finally {
+      await this.options.redisControl?.close();
+      await this.quotaGuard.close();
+    }
   }
 
-  async handleChat(body: unknown, headers: { requestedWith?: string; cookie?: string }, control: InvocationControl & { onStart?: () => void } = {}, resume = false): Promise<AgentServiceResult> {
+  async handleChat(body: unknown, headers: { requestedWith?: string; cookie?: string; clientIp?: string }, control: InvocationControl & { onStart?: () => void } = {}, resume = false): Promise<AgentServiceResult> {
     const traceId = crypto.randomUUID();
     if (headers.requestedWith !== "XMLHttpRequest") {
       return { status: 403, body: { code: "CSRF_REJECTED", message: "请求来源校验失败。", traceId } };
+    }
+    const ipDecision = await this.quotaGuard.checkIpRate(headers.clientIp);
+    if (!ipDecision.allowed) {
+      return { status: 429, body: { code: "AGENT_IP_RATE_LIMITED", message: `请求有点频繁，请 ${ipDecision.retryAfterSec} 秒后再试。`, traceId } };
     }
     const parsed = agentRequestSchema.safeParse(body);
     if (!parsed.success) {
@@ -294,9 +295,15 @@ export class AgentService implements OnModuleDestroy {
     const invocationInput: AgentInvocationRequest = restored ? restored.input : reply && pending ? { ...parsed.data, message: pending.originalMessage, clarificationAnswers: [...pending.answers, { question: pending.question, values: reply.values }],
       ...(continuation ? { rootRequestId: continuation.rootRequestId, answeredQuestionIds: continuation.answeredQuestionIds } : {}),
     } : parsed.data;
-    if (!restored && !control.customModel && !this.checkDailyQuota()) {
-      if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, 'FAILED', 'AGENT_DAILY_LIMIT_REACHED')).catch(() => undefined);
-      return { status: 429, body: { code: 'AGENT_DAILY_LIMIT_REACHED', message: '今天的公开演示体验额度已用完，你可以明天继续，或在「我的 → 自定义模型 API」填入个人密钥后不限次使用。', traceId } };
+    if (!restored && !control.customModel) {
+      const quotaDecision = await this.quotaGuard.consumeDailyQuota(parsed.data.workspaceId);
+      if (!quotaDecision.allowed) {
+        if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, 'FAILED', quotaDecision.code)).catch(() => undefined);
+        const msg = quotaDecision.code === 'AGENT_WORKSPACE_DAILY_LIMIT_REACHED'
+          ? `你今天的免费体验额度（${quotaDecision.limit} 次）已用完，明天会自动恢复；也可以在「我的 → 自定义模型 API」填入个人密钥后不限次使用。`
+          : '今天全站的公开体验额度已用完，明天会自动恢复；也可以在「我的 → 自定义模型 API」填入个人密钥后不限次使用。';
+        return { status: 429, body: { code: quotaDecision.code, message: msg, traceId } };
+      }
     }
     if (this.activeConversations.has(conversationKey)) {
       if (claim?.claimed) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken)).catch(() => undefined);

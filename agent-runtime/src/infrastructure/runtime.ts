@@ -10,6 +10,7 @@ import { compactConversationMemory, memorySummaryRawSchema, normalizeMemorySumma
 import { candidateKey, extractToolResults } from '../orchestration/tool-results.js';
 import { createHttpRunStore } from './run-store.js';
 import { connectRedisControl } from './redis-control.js';
+import { createMemoryQuotaGuard, createRedisQuotaGuard } from './quota-guard.js';
 import { createOllamaEmbeddings, readEmbeddingConfig } from '../retrieval/ollama-embeddings.js';
 import { createMilvusRuleIndex, readMilvusRuleConfig } from '../retrieval/milvus-rule-index.js';
 import { createRuleRetriever, extractKnowledgeEvidence } from '../retrieval/knowledge-retrieval.js';
@@ -328,6 +329,14 @@ const serviceOptions: AgentServiceOptions = {
 // Open network resources only after all configuration and adapters are valid.
 const dispatchRunStore = createHttpRunStore(dispatchBackend.request, configuration.serviceToken);
 serviceOptions.redisControl = env.REDIS_URL ? connectRedisControl(env.REDIS_URL) : undefined;
+const quotaOptions = {
+  globalDailyLimit: Math.max(0, Number(env.AGENT_DAILY_REQUEST_LIMIT ?? env.DAILY_AGENT_REQUEST_LIMIT ?? 0) || 0),
+  workspaceDailyLimit: Math.max(0, Number(env.AGENT_WORKSPACE_DAILY_LIMIT ?? 0) || 0),
+  ipRequestsPerMinute: Math.max(0, Number(env.AGENT_IP_RATE_LIMIT_PER_MIN ?? 20) || 0),
+};
+serviceOptions.quotaGuard = env.REDIS_URL
+  ? createRedisQuotaGuard(env.REDIS_URL, quotaOptions)
+  : createMemoryQuotaGuard(quotaOptions);
 try {
   if (env.AGENT_QUEUE_ENABLED === 'true' && role === 'gateway') {
     serviceOptions.taskGateway = createTaskGateway({ url: env.REDIS_URL!, dispatch,

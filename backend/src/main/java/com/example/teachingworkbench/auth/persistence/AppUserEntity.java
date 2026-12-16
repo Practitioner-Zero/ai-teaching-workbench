@@ -10,13 +10,22 @@ public class AppUserEntity {
     private String username;
     private String passwordHash;
     private String status;
+    private String email;
+    private boolean emailVerified;
 
     public AppUserEntity() {}
     public AppUserEntity(UUID id, String username, String passwordHash, String status) {
+        this(id, username, passwordHash, status, null, false);
+    }
+    public AppUserEntity(UUID id, String username, String passwordHash, String status, String email, boolean emailVerified) {
         this.id = id; this.username = username; this.passwordHash = passwordHash; this.status = status;
+        this.email = email; this.emailVerified = emailVerified;
     }
     public UUID getId() { return id; }
     public String getUsername() { return username; }
     public String getPasswordHash() { return passwordHash; }
     public String getStatus() { return status; }
+    public String getEmail() { return email; }
+    public boolean isEmailVerified() { return emailVerified; }
+    public void bindEmail(String email) { this.email = email; this.emailVerified = true; }
 }
