@@ -1,6 +1,8 @@
 export type LessonType = 'ONE_TO_ONE' | 'GROUP'
-export interface AuthCredentials { username: string; password: string }
-export interface AuthMe { user: { id: string; username: string }; workspaces: Array<{ id: string }> }
+export interface AuthCredentials { username: string; password: string; email?: string; emailCode?: string }
+export interface AuthMe { user: { id: string; username: string; email?: string | null; emailVerified?: boolean }; workspaces: Array<{ id: string }> }
+export interface AuthConfig { emailVerificationRequired: boolean }
+export interface SendEmailCodeResponse { maskedEmail: string; cooldownSeconds: number; expiresInSeconds: number; devCode?: string | null }
 export type LessonStatus = 'SCHEDULED' | 'CONFIRMED' | 'CANCELLED' | 'EXCEPTION_PENDING'
 export type LessonOutcome = 'COMPLETED' | 'CANCELLED' | 'LEAVE' | 'ABSENT' | 'TRIAL' | 'MAKEUP'
 export type PerformanceCalculationStatus = 'CALCULATED' | 'BLOCKED' | 'NOT_APPLICABLE'

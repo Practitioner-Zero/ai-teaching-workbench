@@ -158,6 +158,9 @@ export type AgentServiceOptions = {
   taskGateway?: import('../infrastructure/task-queue.js').TaskGateway;
   logEvent?: AgentEventLogger;
   dailyRequestLimit?: number;
+  workspaceDailyRequestLimit?: number;
+  ipRequestsPerMinute?: number;
+  quotaGuard?: import('../infrastructure/quota-guard.js').QuotaGuard;
   withRequestContext?: <T>(cookie: string | undefined, action: () => Promise<T>) => Promise<T>;
   authorizeWorkspace?: (workspaceId: string) => Promise<void>;
   readCreatedStudent?: (workspaceId: string, candidateId: string) => Promise<string | undefined>;
