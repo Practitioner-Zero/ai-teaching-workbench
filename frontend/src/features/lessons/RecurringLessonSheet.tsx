@@ -7,7 +7,7 @@ import { queryKeys } from '../../api/queryKeys'
 import type { BootstrapView, LessonType, RecurringSchedulePreview, RecurringScheduleRequest, RecurringScheduleResponse } from '../../api/types'
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
-import { addDays, formatTime, newIdempotencyKey } from '../../lib/format'
+import { addDays, formatTimeRange, formatTimeRangeFromClock, newIdempotencyKey } from '../../lib/format'
 import { countStudentsByGrade, formatStudentMeta, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
 import { currentDateTimeInTimeZone, isPastDateTime, isPastIso } from '../../lib/pastDate'
 import { isCalendarDate } from '../../lib/navigationDate'
@@ -128,8 +128,15 @@ export function RecurringLessonSheet({
       <fieldset className="weekday-field"><legend>每周重复</legend><div className="weekday-buttons">{weekdayLabels.map((label, index) => <button className={form.weekdays.includes(index + 1) ? 'active' : ''} type="button" aria-pressed={form.weekdays.includes(index + 1)} key={label} onClick={() => toggleWeekday(index + 1)}>周{label}</button>)}</div>{errors.weekdays && <span className="field-error">{errors.weekdays}</span>}</fieldset>
       <div className="form-row"><Field label="开始日期" error={errors.range}><DateTimeControl type="date" value={form.effectiveFrom} onValueChange={(next) => { setForm((current) => ({ ...current, effectiveFrom: next })); touch() }} /></Field><Field label="结束日期"><DateTimeControl type="date" value={form.effectiveUntil} onValueChange={(next) => { setForm((current) => ({ ...current, effectiveUntil: next })); touch() }} /></Field></div>
       <div className="form-row"><Field label="开始时间" error={errors.time}><DateTimeControl type="time" value={form.plannedStartTime} onValueChange={(next) => { setForm((current) => ({ ...current, plannedStartTime: next })); touch() }} /></Field><Field label="时长（分钟）" error={errors.duration}><TextInput type="number" value={form.plannedDurationMinutes} onChange={(event) => { setForm((current) => ({ ...current, plannedDurationMinutes: event.target.value })); touch() }} /></Field></div>
+      {formatTimeRangeFromClock(form.plannedStartTime, Number(form.plannedDurationMinutes)) && (
+        <div className="lesson-time-preview" role="status">
+          <span>每次上课时段</span>
+          <b>{formatTimeRangeFromClock(form.plannedStartTime, Number(form.plannedDurationMinutes))}</b>
+          <span>（{Number(form.plannedDurationMinutes)} 分钟）</span>
+        </div>
+      )}
       </fieldset>
-      {preview && <section className={preview.conflicts.length ? 'recurring-preview has-conflicts' : 'recurring-preview'}><div><span>预览结果</span><b>{preview.occurrenceCount} 节课</b></div>{preview.conflicts.length ? <p>发现 {preview.conflicts.length} 处时间冲突，请调整日期或时间。</p> : <p>{formatPreviewRange(preview, bootstrap.workspace.timezone)}</p>}<div className="preview-dates">{preview.occurrences.slice(0, 6).map((item) => <span key={item.plannedStartAt}>{new Date(item.plannedStartAt).toLocaleDateString('zh-CN', { timeZone: bootstrap.workspace.timezone, month: 'numeric', day: 'numeric' })} {formatTime(item.plannedStartAt, bootstrap.workspace.timezone)}</span>)}{preview.occurrenceCount > 6 && <span>另有 {preview.occurrenceCount - 6} 节</span>}</div></section>}
+      {preview && <section className={preview.conflicts.length ? 'recurring-preview has-conflicts' : 'recurring-preview'}><div><span>预览结果</span><b>{preview.occurrenceCount} 节课</b></div>{preview.conflicts.length ? <p>发现 {preview.conflicts.length} 处时间冲突，请调整日期或时间。</p> : <p>{formatPreviewRange(preview, bootstrap.workspace.timezone)}</p>}<div className="preview-dates">{preview.occurrences.slice(0, 6).map((item) => <span key={item.plannedStartAt}>{new Date(item.plannedStartAt).toLocaleDateString('zh-CN', { timeZone: bootstrap.workspace.timezone, month: 'numeric', day: 'numeric' })} {formatTimeRange(item.plannedStartAt, item.plannedDurationMinutes, bootstrap.workspace.timezone, '-')}</span>)}{preview.occurrenceCount > 6 && <span>另有 {preview.occurrenceCount - 6} 节</span>}</div></section>}
       {hasPastDates && (() => {
         const now = currentDateTimeInTimeZone(bootstrap.workspace.timezone)
         return (

@@ -93,8 +93,13 @@ services:
       AUTH_ENABLED: ${AUTH_ENABLED:-true}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       APP_AUTH_REQUIRE_EMAIL_VERIFICATION: ${AUTH_REQUIRE_EMAIL_VERIFICATION:-false}
+      APP_MAIL_SMTP_HOST: ${MAIL_SMTP_HOST:-}
+      APP_MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-465}
+      APP_MAIL_SMTP_USERNAME: ${MAIL_SMTP_USERNAME:-}
+      APP_MAIL_SMTP_PASSWORD: ${MAIL_SMTP_PASSWORD:-}
+      APP_MAIL_SMTP_SSL: ${MAIL_SMTP_SSL:-true}
       APP_MAIL_RESEND_API_KEY: ${RESEND_API_KEY:-}
-      APP_MAIL_FROM: ${MAIL_FROM:-课间 KEJIAN <onboarding@resend.dev>}
+      APP_MAIL_FROM: ${MAIL_FROM:-}
       APP_MAIL_EXPOSE_DEV_CODE: ${MAIL_EXPOSE_DEV_CODE:-false}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18080/actuator/health || curl -sf http://127.0.0.1:18080/api/auth/me -o /dev/null || [ $$? -eq 22 ]"]

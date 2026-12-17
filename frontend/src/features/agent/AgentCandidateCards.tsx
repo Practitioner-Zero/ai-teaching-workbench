@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
 import { AlertCircle, Check, Repeat, Sparkles } from 'lucide-react'
 import type { AgentCandidate, AgentCatalogMutationCandidate, AgentConfirmationCandidate, AgentKnowledgeRuleCandidate, AgentLessonMutationCandidate, AgentRecurringScheduleCandidate } from '../../api/types'
-import { formatCompactMinutes } from '../../lib/format'
+import { formatCompactMinutes, formatTimeRange } from '../../lib/format'
 import { currentDateTimeInTimeZone, isPastIso } from '../../lib/pastDate'
 
 export function formatAgentAnswer(answer: string) {
@@ -62,7 +62,7 @@ export function CandidateCard({ candidate, isPending, onExecute }: { candidate: 
     <dl>
       <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>学生</dt><dd>{students}</dd></div>
-      <div><dt>时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.plannedStartAt))}</dd></div>
+      <div><dt>时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' }).format(new Date(preview.plannedStartAt))} {formatTimeRange(preview.plannedStartAt, preview.plannedDurationMinutes, 'Asia/Shanghai')}</dd></div>
       <div><dt>时长</dt><dd>{formatCompactMinutes(preview.plannedDurationMinutes)}</dd></div>
     </dl>
     {!isExecuted && (isPast ? (() => {
@@ -96,10 +96,10 @@ function LessonMutationCandidateCard({ candidate, isPending, onExecute }: { cand
     <div className="agent-candidate-heading"><span><small>课程调整</small><h2>{isExecuted ? (isCancel ? '课程已取消' : '课程已更新') : (isCancel ? '待你确认取消课程' : isPastUpdate ? '待二次确认（过往时间）' : '待你确认更新课程')}</h2></span><CandidateBadge executed={isExecuted} kind={isCancel || isPastUpdate ? 'warning' : 'default'} /></div>
     <dl>
       <div><dt>原课程</dt><dd>{preview.before.subject.name} · {beforeStudents}</dd></div>
-      <div><dt>原时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.before.plannedStartAt))} · {formatCompactMinutes(preview.before.plannedDurationMinutes)}</dd></div>
+      <div><dt>原时间</dt><dd>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' }).format(new Date(preview.before.plannedStartAt))} {formatTimeRange(preview.before.plannedStartAt, preview.before.plannedDurationMinutes, 'Asia/Shanghai')} · {formatCompactMinutes(preview.before.plannedDurationMinutes)}</dd></div>
       {isCancel
         ? <div><dt>取消原因</dt><dd>{preview.reason}</dd></div>
-        : <><div><dt>新课程</dt><dd>{preview.after?.subject.name} · {afterStudents}</dd></div><div><dt>新时间</dt><dd>{preview.after ? <>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(preview.after.plannedStartAt))} · {formatCompactMinutes(preview.after.plannedDurationMinutes)}</> : '课程信息未完整返回，请重新准备'}</dd></div></>}
+        : <><div><dt>新课程</dt><dd>{preview.after?.subject.name} · {afterStudents}</dd></div><div><dt>新时间</dt><dd>{preview.after ? <>{new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' }).format(new Date(preview.after.plannedStartAt))} {formatTimeRange(preview.after.plannedStartAt, preview.after.plannedDurationMinutes, 'Asia/Shanghai')} · {formatCompactMinutes(preview.after.plannedDurationMinutes)}</> : '课程信息未完整返回，请重新准备'}</dd></div></>}
     </dl>
     {!isExecuted && (isPastUpdate ? (() => {
       const now = currentDateTimeInTimeZone()
@@ -170,7 +170,7 @@ function RecurringCandidateCard({ candidate, isPending, onExecute }: { candidate
       <div><dt>课程</dt><dd>{preview.subject.name} · {preview.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</dd></div>
       <div><dt>学生</dt><dd>{students}</dd></div>
       <div><dt>周期</dt><dd>{schedule.effectiveFrom} 至 {schedule.effectiveUntil} · 每周{schedule.weekdays.map((day) => weekdayLabels[day - 1]).join('、')}</dd></div>
-      <div><dt>生成课程</dt><dd>{schedule.occurrenceCount} 节 · {schedule.occurrences[0] ? formatCompactMinutes(schedule.occurrences[0].plannedDurationMinutes) + ' / 节' : '暂无可创建的课程'}</dd></div>
+      <div><dt>生成课程</dt><dd>{schedule.occurrenceCount} 节 · {schedule.occurrences[0] ? `${formatTimeRange(schedule.occurrences[0].plannedStartAt, schedule.occurrences[0].plannedDurationMinutes, 'Asia/Shanghai')}（${formatCompactMinutes(schedule.occurrences[0].plannedDurationMinutes)} / 节）` : '暂无可创建的课程'}</dd></div>
     </dl>
     {hasConflicts
       ? <p>发现 {schedule.conflicts.length} 处时间冲突，请调整后重新生成候选。</p>

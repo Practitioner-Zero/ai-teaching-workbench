@@ -1814,64 +1814,151 @@
   box-shadow: 0 10px 24px rgba(var(--glass-shadow-rgb, 18, 28, 40), .28);
 }
 
-/* Week timetable lesson chips v2: compact, readable in 7 narrow columns */
-.week-timetable-block {
-  left: 2px;
-  right: 2px;
+/* Week timetable lesson chips v3: crisp cards, start-end time, zero text clipping */
+.week-timetable-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+.week-timetable-head-row {
+  display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 1px;
-  padding: 4px 1px 3px;
-  border: 1px solid rgba(255, 255, 255, .42);
-  border-left: 1px solid rgba(255, 255, 255, .42);
+  justify-content: space-between;
+  gap: 8px;
+}
+.week-timetable-title h2 {
+  margin: 1px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--glass-ink, var(--text));
+}
+.week-timetable-legend {
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 0;
+}
+.week-timetable-legend .legend-dot {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.week-timetable-legend .legend-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--glass-subtle, var(--muted));
+  white-space: nowrap;
+}
+.lesson-clock-end {
+  font-size: 11px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  color: var(--glass-muted, var(--muted));
+  white-space: nowrap;
+}
+.lesson-time-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -4px;
+  padding: 6px 10px;
   border-radius: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--glass-ink, var(--text));
+  background: rgba(var(--glass-capsule-rgb, 82, 94, 108), .24);
+  border: 1px solid var(--glass-rule, var(--border));
+}
+.lesson-time-preview b {
+  font-weight: 700;
+}
+.week-timetable-block {
+  left: 1.5px;
+  right: 1.5px;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5px;
+  padding: 3px 2px;
+  border: 1px solid rgba(255, 255, 255, .44);
+  border-left: 2.5px solid color-mix(in srgb, var(--ice-accent, #74b8f7) 85%, #fff);
+  border-radius: 9px !important;
   text-align: center;
   background: linear-gradient(170deg, color-mix(in srgb, var(--pill-accent, #6eb4f7) 58%, rgba(var(--glass-surface-rgb, 108, 120, 134), .9)), color-mix(in srgb, var(--pill-accent, #6eb4f7) 30%, rgba(var(--glass-surface-rgb, 108, 120, 134), .9)));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 3px 10px rgba(var(--glass-shadow-rgb, 18, 28, 40), .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 3px 10px rgba(var(--glass-shadow-rgb, 18, 28, 40), .24);
 }
 .week-timetable-block.is-group {
-  border-left-color: rgba(255, 255, 255, .42);
+  border-left-color: color-mix(in srgb, var(--sage, #b8f0e0) 90%, #fff);
   background: linear-gradient(170deg, color-mix(in srgb, var(--sage, #b8f0e0) 50%, rgba(var(--glass-surface-rgb, 108, 120, 134), .9)), color-mix(in srgb, var(--sage, #b8f0e0) 24%, rgba(var(--glass-surface-rgb, 108, 120, 134), .9)));
 }
+.week-timetable-block.is-compact {
+  padding: 2px 1.5px;
+  gap: 0.5px;
+}
 .week-timetable-block .wt-time {
-  order: 0;
   margin: 0;
-  font-size: 8.5px;
-  font-weight: 600;
+  font-size: 7.75px;
+  font-weight: 620;
   line-height: 1.1;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--glass-ink, #fff);
-  opacity: .78;
+  opacity: .84;
 }
 .week-timetable-block .wt-subject {
-  order: 1;
   display: block;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.18;
   letter-spacing: 0;
   word-break: keep-all;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-shadow: 0 1px 2px rgba(var(--glass-shadow-rgb, 18, 28, 40), .35);
 }
+.week-timetable-block.is-compact .wt-subject {
+  font-size: 11px;
+  line-height: 1.12;
+}
+.week-timetable-block.is-compact .wt-time {
+  font-size: 7.25px;
+}
 .week-timetable-block .wt-student {
-  order: 2;
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   text-align: center;
   color: var(--glass-ink, #fff);
-  opacity: .86;
-  text-overflow: clip;
+  opacity: .9;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.week-timetable-block .wt-duration {
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.1;
+  padding: 1px 4px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+  color: var(--glass-ink, #fff);
+  opacity: .88;
+  white-space: nowrap;
 }
 .week-timetable-block .wt-check {
   top: 2px;
   right: 2px;
   bottom: auto;
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
 }
-.week-timetable-block.is-confirmed .wt-time { padding-right: 9px; }
+.week-timetable-block.is-confirmed:not(.is-compact) .wt-time { padding-right: 0; }
 
 .week-timetable-block .wt-check { top: -3px; right: -3px; width: 12px; height: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 .week-timetable-block.is-confirmed .wt-time { padding-right: 0; }

@@ -1,6 +1,6 @@
 import type { LessonView } from '../api/types'
 import { Check, ChevronRight } from 'lucide-react'
-import { dateKeyFromInstant, formatTime } from '../lib/format'
+import { dateKeyFromInstant, formatEndTime, formatTime } from '../lib/format'
 import { getLessonStage, lessonStageLabel } from '../lib/lessonPresentation'
 import { useNow } from '../lib/useNow'
 
@@ -46,6 +46,7 @@ export function LessonCard({
       <div className="lesson-clock">
         {showDate && <span>{dateKeyFromInstant(lesson.plannedStartAt, timeZone).slice(5).replace('-', '/')}</span>}
         <b>{formatTime(lesson.plannedStartAt, timeZone)}</b>
+        <em className="lesson-clock-end">- {formatEndTime(lesson.plannedStartAt, lesson.plannedDurationMinutes, timeZone)}</em>
         <span>{lesson.plannedDurationMinutes} 分钟</span>
       </div>
       <div className="lesson-card-copy">

@@ -367,6 +367,7 @@ export interface AgentChatResponse {
   clarification?: AgentClarification
   knowledgeSources?: Array<{ ruleId: string; title: string; content: string; updatedAt: string; retrievedAt: string }>
   notices?: Array<'MEMORY_READ_UNAVAILABLE' | 'MEMORY_SAVE_UNAVAILABLE'>
+  durationMs?: number
   traceId: string
 }
 

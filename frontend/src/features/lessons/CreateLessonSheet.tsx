@@ -8,7 +8,7 @@ import type { BootstrapView, CreateLessonRequest, LessonType, LessonView, Studen
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
 import { countStudentsByGrade, formatStudentMeta, GRADE_OPTIONS, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
-import { localDateTimeToIso, newIdempotencyKey } from '../../lib/format'
+import { formatTimeRangeFromClock, localDateTimeToIso, newIdempotencyKey } from '../../lib/format'
 import { formatPastLessonWarning, isPastDateTime } from '../../lib/pastDate'
 
 interface CreateLessonSheetProps {
@@ -372,6 +372,13 @@ export function CreateLessonSheet({ open, workspaceId, date, bootstrap, template
           <TextInput type="number" min="1" max="720" inputMode="numeric" value={form.duration} onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))} />
           <div className="duration-shortcuts" aria-label="常用时长">{[45, 60, 90, 120].map((duration) => <button type="button" key={duration} aria-pressed={form.duration === String(duration)} onClick={() => { setForm((current) => ({ ...current, duration: String(duration) })); setErrors((current) => ({ ...current, duration: '' })) }}>{duration} 分钟</button>)}</div>
         </Field>
+        {formatTimeRangeFromClock(form.time, Number(form.duration)) && (
+          <div className="lesson-time-preview" role="status">
+            <span>预计上课时段</span>
+            <b>{formatTimeRangeFromClock(form.time, Number(form.duration))}</b>
+            <span>（{Number(form.duration)} 分钟）</span>
+          </div>
+        )}
         {submitError && (
           <div className="inline-error" role="alert">
             <b>{submitError.message}</b>

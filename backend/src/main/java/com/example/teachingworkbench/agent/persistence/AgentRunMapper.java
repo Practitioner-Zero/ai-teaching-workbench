@@ -55,7 +55,7 @@ public interface AgentRunMapper {
                    @Param("ownerToken") UUID ownerToken, @Param("version") int version,
                    @Param("payload") String payload, @Param("leaseUntil") OffsetDateTime leaseUntil);
 
-    @Update("UPDATE agent_run SET owner_token = #{ownerToken}, lease_until = #{leaseUntil}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = #{workspaceId} AND request_id = #{requestId} AND state = 'RUNNING' AND lease_until <= CURRENT_TIMESTAMP")
+    @Update("UPDATE agent_run SET owner_token = #{ownerToken}, state = 'RUNNING', result_json = NULL, lease_until = #{leaseUntil}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = #{workspaceId} AND request_id = #{requestId} AND ((state = 'RUNNING' AND lease_until <= CURRENT_TIMESTAMP) OR state = 'FAILED') AND checkpoint_json IS NOT NULL")
     int reclaim(@Param("workspaceId") UUID workspaceId, @Param("requestId") UUID requestId,
                 @Param("ownerToken") UUID ownerToken, @Param("leaseUntil") OffsetDateTime leaseUntil);
 

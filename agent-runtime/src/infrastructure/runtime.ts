@@ -1,8 +1,8 @@
 import { coordinateTeaching, coordinatorResults, graphMessages, type CoordinatorCheckpoint, type WorkerRole } from '../orchestration/teaching-coordinator.js';
+import { isDeterministicallySafeAnswer } from '../orchestration/fast-path.js';
 import { buildScheduleClarification } from '../agent/schedule-clarification.js';
-import { tryDeterministicScheduleFastPath } from '../agent/schedule-fast-path.js';
 import { prepareClarification } from '../agent/clarification-policy.js';
-import { DOMAIN_ROUTE_PROMPT, DOMAIN_REVIEW_PROMPT, domainRouteSchema, runScopedTeachingRequest } from '../domain/domain-policy.js';
+import { DOMAIN_REVIEW_PROMPT, domainRouteSchema, runScopedTeachingRequest } from '../domain/domain-policy.js';
 import { createDomainGuard } from '../models/domain-model.js';
 import { createModelRuntime, modelUsage } from '../models/model-runtime.js';
 import { structuredModel } from '../models/structured-output.js';
@@ -37,6 +37,7 @@ const configuration = {
   backendBaseUrl: required("TEACHING_BACKEND_BASE_URL"),
   serviceToken: required("TEACHING_AGENT_SERVICE_TOKEN"),
   model: required("DEEPSEEK_MODEL"),
+  guardModel: env.FAST_MODEL?.trim() || undefined,
   apiKey: required("DEEPSEEK_API_KEY"),
   baseUrl: required("DEEPSEEK_BASE_URL"),
 };
@@ -53,7 +54,7 @@ const dispatch = createDispatchClient(dispatchBackend.request, configuration.ser
 const backendRequest = backend.request;
 const backendFetch = backend.request;
 const data = createTeachingData(backendRequest);
-const { loadWorkspaceCatalog } = data;
+const { loadWorkspaceCatalog, loadTeachingSummary, loadPendingLessons } = data;
 const createModel = createModelFactory(configuration);
 const embeddingConfig = readEmbeddingConfig(env);
 const retrievalConfig = readMilvusRuleConfig(env);
@@ -164,23 +165,8 @@ const serviceOptions: AgentServiceOptions = {
     });
   },
   invokeAgent: async (input, memory, traceId, cookie, control) => backend.withCookie(cookie, async () => {
-    const signal = AbortSignal.any([AbortSignal.timeout(95_000), ...(control?.signal ? [control.signal] : [])]);
+    const signal = AbortSignal.any([AbortSignal.timeout(120_000), ...(control?.signal ? [control.signal] : [])]);
     return backend.withSignal(signal, async () => {
-    if (input.clarificationAnswers?.length) {
-      const catalog = await loadWorkspaceCatalog(input.workspaceId);
-      const fast = await tryDeterministicScheduleFastPath({
-        workspaceId: input.workspaceId,
-        requestId: input.rootRequestId ?? input.requestId,
-        originalMessage: input.message,
-        answers: input.clarificationAnswers,
-        catalog,
-        backendRequest,
-      });
-      if (fast) {
-        await control?.onText?.(fast.answer);
-        return fast;
-      }
-    }
     const activeCreateModel = control?.customModel ? createModelFactory(control.customModel) : createModel;
     const activeModelName = control?.customModel?.model ?? configuration.model;
     const activeCreateTeachingQueryAgent = control?.customModel
@@ -188,17 +174,15 @@ const serviceOptions: AgentServiceOptions = {
       : createTeachingQueryAgent;
     const runtime = createModelRuntime({ traceId, workspaceId: input.workspaceId, requestId: input.requestId, model: activeModelName, signal, log: logEvent, persistence: control?.budgetPersistence });
     const domainGuard = createDomainGuard(activeCreateModel('guard'));
+    let lastHadStructuredPayload = false;
     return runScopedTeachingRequest({
       message: input.message,
       classify: async () => {
         if (control?.routePersistence?.checkpoint) return control.routePersistence.checkpoint;
-        await control?.onProgress?.('route', '正在理解你的问题…');
-        const route = domainRouteSchema.parse(await runtime.invoke('route', () => domainGuard.route.invoke([
-        { role: 'system', content: DOMAIN_ROUTE_PROMPT },
-        { role: 'user', content: JSON.stringify({ history: memory.recentTurns.slice(-6), request: input.message, answers: input.clarificationAnswers }) },
-      ], { signal })));
-        await control?.routePersistence?.save(route);
-        return route;
+        // Route A: 100% AI-driven unified agent handles domain boundaries & multi-intent directly in one loop.
+        const directRoute = domainRouteSchema.parse({ scope: 'allowed', allowedRequests: [input.message.trim()], outsideRequests: [] });
+        await control?.routePersistence?.save(directRoute);
+        return directRoute;
       },
       invoke: async (scopedMessage, requests) => {
         let checkpoint: CoordinatorCheckpoint | undefined = control?.coordinatorPersistence?.checkpoint;
@@ -209,23 +193,32 @@ const serviceOptions: AgentServiceOptions = {
             case 'summary': return '正在汇总课时与课酬…';
             case 'catalog': return '正在查看学生与科目资料…';
             case 'knowledge': return '正在检索教学规则与备忘…';
-            default: return '正在组织回复内容…';
+            default: return '正在思考并调用工具…';
           }
         };
         const execute = async (task: string, role: WorkerRole | undefined, persistence?: import('../orchestration/teaching-graph.js').GraphPersistence) => {
-          await control?.onProgress?.(`reason:${role ?? 'general'}`, roleProgressLabel(role));
-          const agent = await activeCreateTeachingQueryAgent(input.workspaceId, task, input.rootRequestId ?? input.requestId, traceId, memory, persistence, runtime, role);
-          const modelMessage = JSON.stringify({ task, originalRequest: scopedMessage, clarificationAnswers: input.clarificationAnswers ?? [] });
+          await control?.onProgress?.(`reason:${role ?? 'unified'}`, roleProgressLabel(role));
+          const agent = await activeCreateTeachingQueryAgent(input.workspaceId, task, input.rootRequestId ?? input.requestId, traceId, memory, persistence, runtime, role, control?.onProgress);
+          // Prefetch catalog snapshot so the AI has students/subjects/today immediately without an extra tool round-trip.
+          const prefetchedCatalog = !persistence?.checkpoint && (!role || role === 'schedule' || role === 'catalog')
+            ? await loadWorkspaceCatalog(input.workspaceId).catch(() => undefined)
+            : undefined;
+          const modelMessage = JSON.stringify({
+            task,
+            originalRequest: scopedMessage,
+            clarificationAnswers: input.clarificationAnswers ?? [],
+            ...(prefetchedCatalog ? { workspaceCatalog: prefetchedCatalog } : {}),
+          });
           return agent.invoke({ messages: persistence?.checkpoint ? [] : [...memory.recentTurns, { role: 'user', content: modelMessage }] }, { signal, recursionLimit: 26 });
         };
-        // Existing single-graph checkpoints retain their original execution path.
-        const result = control?.graphPersistence?.checkpoint
-          ? await execute(scopedMessage, undefined, control.graphPersistence)
-          : await coordinateTeaching({ requests, signal, persistence: { checkpoint, save: async value => {
+        // Route A: Run the unified pure-AI agent in a single ReAct loop (no extra handoff/route LLM calls);
+        // keep legacy coordinator resume only when resuming an existing multi-worker checkpoint.
+        const result = checkpoint
+          ? await coordinateTeaching({ requests, signal, persistence: { checkpoint, save: async value => {
             await control?.coordinatorPersistence?.save(value); checkpoint = structuredClone(value);
           } },
             plan: async () => {
-              await control?.onProgress?.('handoff', '正在拆解需要处理的事项…');
+              await control?.onProgress?.('handoff', '正在恢复之前的处理进度…');
               return runtime.invoke('handoff', () => domainGuard.handoff.invoke([
                 { role: 'system', content: '逐项分配教学工作台任务，每个requestIndex必须出现且仅出现一次。schedule排课改课取消，records课后记录，catalog学生科目资料，knowledge机构规则，summary课时课酬查询，preferences回答偏好，help使用帮助。不要执行任务，不得遗漏、合并或添加事项。' },
                 { role: 'user', content: JSON.stringify(requests) },
@@ -236,7 +229,8 @@ const serviceOptions: AgentServiceOptions = {
               method: 'POST', body: JSON.stringify({ command: { type: 'CREATE_STUDENT', displayName: name },
                 sourceMessage: input.message, idempotencyKey: candidateKey(input.rootRequestId ?? input.requestId, 'schedule-student', questionId) }),
             }),
-          });
+          })
+          : await execute(scopedMessage, undefined, control?.graphPersistence);
         const extracted = extractToolResults(result.messages, input.answeredQuestionIds);
         const usedStudentCandidates = new Set(input.clarificationAnswers?.flatMap(({ question, values }) =>
           question.fields.flatMap(field => field.studentResolution?.type === 'WAIT_FOR_STUDENT' && values[field.id] === continueAfterApproval
@@ -260,7 +254,7 @@ const serviceOptions: AgentServiceOptions = {
         let clarificationBindings = extracted.clarificationBindings;
         let questionTargets = control?.preparationPersistence?.checkpoint?.questionTargets ?? [];
         const persistedPreparation = control?.preparationPersistence?.checkpoint;
-        const hasScheduleTask = !checkpoint || checkpoint.tasks.some((task) => task.role === 'schedule');
+        const hasScheduleTask = Boolean(checkpoint && checkpoint.tasks.some((task) => task.role === 'schedule'));
         if (persistedPreparation) {
           clarification = persistedPreparation.clarification ?? clarification;
           clarificationBindings = persistedPreparation.bindings?.length ? persistedPreparation.bindings : clarificationBindings;
@@ -308,11 +302,15 @@ const serviceOptions: AgentServiceOptions = {
           ? '机构规则这项暂时未能核对，请稍后重试；其他事项的结果已保留。'
           : knowledgeEmpty ? '机构规则这项暂时没有找到依据，相关结论还不能确定。' : '',
           generatedClarification ? '我把每节课要补的信息放在下面了，选好后我们接着安排。' : ''].filter(Boolean);
+        lastHadStructuredPayload = Boolean(clarification || candidates.length);
         return { answer: [messageText(result.messages.at(-1)?.content), ...notices].filter(Boolean).join('\n\n'),
           candidate: candidates[0], candidates, clarification, steps: checkpoint ? coordinatorResults(checkpoint, input.answeredQuestionIds, allTargets) : undefined,
           knowledgeSources: knowledgeUnavailable ? [] : evidence.sources };
       },
       review: async (answer) => {
+        if (isDeterministicallySafeAnswer(answer, lastHadStructuredPayload)) {
+          return { safe: true };
+        }
         await control?.onProgress?.('review', '正在复核回复内容…');
         return runtime.invoke('review', () => domainGuard.review.invoke([
           { role: 'system', content: DOMAIN_REVIEW_PROMPT },

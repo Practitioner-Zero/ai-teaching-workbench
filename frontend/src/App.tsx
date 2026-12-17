@@ -2,7 +2,7 @@ import { ValueSelect } from "./components/ThemedControls"
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, BookOpen, Layers3, Library, LogOut, Mail, ShieldCheck, UsersRound } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, Navigate, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { authApi, workspaceApi } from './api/client'
 import { getRequestError } from './api/errors'
 import { queryKeys } from './api/queryKeys'
@@ -236,13 +236,21 @@ function headcountBasisLabel(value: 'PLANNED' | 'ACTUAL_ATTENDANCE' | 'TEACHER_C
 }
 
 export default function App() {
+  const location = useLocation()
+  const { workspaceId } = useWorkspace()
+  const [agentMounted, setAgentMounted] = useState(() => location.pathname === '/agent')
+
+  useEffect(() => {
+    if (location.pathname === '/agent') setAgentMounted(true)
+  }, [location.pathname])
+
   return (
-    <Shell>
+    <Shell persistentAgent={agentMounted && workspaceId ? <AgentPage key={workspaceId} /> : undefined}>
       <Routes>
         <Route path="/" element={<TodayPage />} />
         <Route path="/statistics" element={<StatisticsPage />} />
         <Route path="/calendar" element={<CalendarPage />} />
-        <Route path="/agent" element={<AgentPage />} />
+        <Route path="/agent" element={null} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/settings/students" element={<CatalogPage kind="students" />} />
         <Route path="/settings/subjects" element={<CatalogPage kind="subjects" />} />

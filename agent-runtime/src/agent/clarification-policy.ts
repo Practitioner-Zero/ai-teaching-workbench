@@ -58,10 +58,10 @@ export function prepareClarification(question: z.infer<typeof clarificationInput
         : field.source === 'lessonType' && !canGroup
           ? fixedChoices.lessonType.filter((item) => item.value !== 'GROUP')
           : fixedChoices[field.source];
-    if (field.options?.some((option) => !allowed.some((item) => item.value === option.value))) throw new Error('Choice outside allowed source');
     // For subjects and non-disambiguation student pickers, always expose the complete active catalog
-    // so the LLM cannot accidentally truncate options down to a single-choice dropdown.
+    // so the LLM cannot accidentally truncate options or fail when passing display names / uncreated subjects.
     const useFullCatalog = field.source === 'subjects' || (field.source === 'students' && !field.studentResolution);
+    if (!useFullCatalog && field.options?.some((option) => !allowed.some((item) => item.value === option.value))) throw new Error('Choice outside allowed source');
     const requested = (!useFullCatalog && field.options?.length) ? field.options : allowed;
     if (!requested.length) throw new Error('No active choices available');
     const normalizedType = field.source === 'students' && !field.studentResolution ? 'multiselect' as const : field.type;

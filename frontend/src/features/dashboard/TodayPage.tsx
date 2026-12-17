@@ -11,7 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStat
 import { PhotoKnockoutHero } from '../../components/GlassArtwork'
 import { LessonCard } from '../../components/LessonCard'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
-import { addDays, dateKeyFromInstant, dateKeyInTimeZone, dateSpanToInstants, dayNumber, formatCompactMinutes, formatCurrencyFen, formatDateHeading, formatTime } from '../../lib/format'
+import { addDays, dateKeyFromInstant, dateKeyInTimeZone, dateSpanToInstants, dayNumber, formatCompactMinutes, formatCurrencyFen, formatDateHeading, formatTimeRange } from '../../lib/format'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 import { ConfirmLessonSheet } from '../lessons/ConfirmLessonSheet'
 import { LessonDetailSheet } from '../lessons/LessonDetailSheet'
@@ -138,7 +138,7 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
                 <h2>{nextLesson.subject.name}</h2>
                 <p>{nextLesson.participants.map((student) => student.displayName).join('、')} · {nextLesson.plannedDurationMinutes} 分钟</p>
               </div>
-              <time dateTime={nextLesson.plannedStartAt}>{formatTime(nextLesson.plannedStartAt, dashboard.timezone)}</time>
+              <time dateTime={nextLesson.plannedStartAt}>{formatTimeRange(nextLesson.plannedStartAt, nextLesson.plannedDurationMinutes, dashboard.timezone, '-')}</time>
             </div>
             <div className="today-next-foot">
               <span>快上课了，瞄一眼时间和学生名单</span>
@@ -212,7 +212,7 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
         <section className="saved-lesson-notice" role="status">
           <div>
             <b>新课已放进课表</b>
-            <p>{formatDateHeading(createdLessonDate)} · {new Intl.DateTimeFormat('zh-CN', { timeZone: dashboard.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(createdLesson.plannedStartAt))} · {createdLesson.subject.name}</p>
+            <p>{formatDateHeading(createdLessonDate)} · {formatTimeRange(createdLesson.plannedStartAt, createdLesson.plannedDurationMinutes, dashboard.timezone)}（{createdLesson.plannedDurationMinutes} 分钟）· {createdLesson.subject.name}</p>
           </div>
           <div className="saved-lesson-actions">
             <button className="primary-button" type="button" onClick={() => openCreateLesson(createdLessonDate, createdLesson)}>再排一节</button>
@@ -232,8 +232,8 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
             {(showAllPending ? overdueLessons : overdueLessons.slice(0, 3)).map((lesson) => (
               <li className="today-pending-row" key={lesson.id}>
                 <time dateTime={lesson.plannedStartAt}>
-                  <b>{formatTime(lesson.plannedStartAt, dashboard.timezone)}</b>
-                  <small>{dateKeyFromInstant(lesson.plannedStartAt, dashboard.timezone).slice(5).replace('-', '/')}</small>
+                  <b>{formatTimeRange(lesson.plannedStartAt, lesson.plannedDurationMinutes, dashboard.timezone, '-')}</b>
+                  <small>{dateKeyFromInstant(lesson.plannedStartAt, dashboard.timezone).slice(5).replace('-', '/')} · {lesson.plannedDurationMinutes}分钟</small>
                 </time>
                 <button className="today-pending-detail text-button" type="button" onClick={() => setDetailLesson(lesson)}>
                   <b>{lesson.subject.name}</b>
@@ -305,7 +305,7 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
           <div className="upcoming-list">
             {upcomingLessons.slice(0, 3).map((lesson) => (
               <button className="upcoming-row" type="button" key={lesson.id} onClick={() => setDetailLesson(lesson)}>
-                <time>{dateKeyFromInstant(lesson.plannedStartAt, dashboard.timezone).slice(5).replace('-', '/')} · {new Intl.DateTimeFormat('zh-CN', { timeZone: dashboard.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(lesson.plannedStartAt))}</time>
+                <time>{dateKeyFromInstant(lesson.plannedStartAt, dashboard.timezone).slice(5).replace('-', '/')} · {formatTimeRange(lesson.plannedStartAt, lesson.plannedDurationMinutes, dashboard.timezone, '-')} · {lesson.plannedDurationMinutes}分钟</time>
                 <div>
                   <b>{lesson.subject.name}</b>
                   <span>{lesson.participants.map((student) => student.displayName).join('、')}</span>

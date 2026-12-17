@@ -2678,6 +2678,21 @@ body {
   background: color-mix(in srgb, var(--ice-accent) 28%, rgba(255, 255, 255, .10));
   border: 1px solid rgba(255, 255, 255, .32);
 }
+.agent-role-duration {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-family: var(--glass-numbers);
+  font-size: 0.71875rem;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  color: var(--glass-subtle);
+  background: rgba(255, 255, 255, .09);
+  border: 1px solid rgba(255, 255, 255, .18);
+}
 .agent-avatar-badge.is-thinking {
   animation: agent-aura-breathe 1.8s ease-in-out infinite;
 }

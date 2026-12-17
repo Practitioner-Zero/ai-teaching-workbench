@@ -241,6 +241,74 @@ export const agentApi = {
   resume: (request: AgentRunIdentity, signal?: AbortSignal) => apiRequest<AgentChatResponse>('/api/agent/runs/resume', {
     method: 'POST', body: JSON.stringify(request), signal,
   }),
+  resumeStream: async (
+    request: AgentRunIdentity,
+    options?: {
+      signal?: AbortSignal
+      onProgress?: (stage: string, label: string) => void
+    },
+  ): Promise<AgentChatResponse> => {
+    const response = await agentStreamFetch(apiBaseUrl + '/api/agent/runs/resume/stream', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify(request),
+      signal: options?.signal,
+    })
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/event-stream')) {
+      return await response.json() as AgentChatResponse
+    }
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error('Missing resume stream body')
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let finalResult: AgentChatResponse | undefined
+    let failureError: ApiRequestError | undefined
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split('\n\n')
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        const line = block.split('\n').find((l) => l.startsWith('data: '))
+        if (!line) continue
+        const raw = line.slice(6).trim()
+        if (!raw || raw === '[DONE]') continue
+        try {
+          const chunk = JSON.parse(raw) as { type?: string; data?: any; errorText?: string }
+          if (chunk.type === 'data-progress' && chunk.data?.label) {
+            options?.onProgress?.(String(chunk.data.stage ?? ''), String(chunk.data.label))
+          } else if (chunk.type === 'data-result' && chunk.data) {
+            finalResult = chunk.data as AgentChatResponse
+          } else if (chunk.type === 'data-failure' && chunk.data) {
+            failureError = new ApiRequestError(Number(chunk.data.status) || 502, {
+              code: String(chunk.data.code ?? 'AGENT_QUERY_FAILED'),
+              message: '',
+              traceId: String(chunk.data.traceId ?? ''),
+              details: chunk.data.details,
+            })
+          } else if (chunk.type === 'error' && chunk.errorText && failureError) {
+            failureError = new ApiRequestError(failureError.status, {
+              code: failureError.code,
+              message: chunk.errorText,
+              traceId: failureError.traceId,
+              details: failureError.details,
+            })
+          }
+        } catch {
+          // Ignore malformed keepalive chunks.
+        }
+      }
+    }
+    if (failureError) throw failureError
+    if (!finalResult) throw new Error('Incomplete resume stream')
+    return finalResult
+  },
   chat: (request: AgentChatRequest) => apiRequest<AgentChatResponse>('/api/agent/chat', {
     method: 'POST',
     headers: getCustomModelHeaders(),

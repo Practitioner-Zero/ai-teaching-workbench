@@ -9,7 +9,7 @@ import { AmbientBackdrop } from './GlassArtwork'
 
 export type { Theme }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, persistentAgent }: { children: ReactNode; persistentAgent?: ReactNode }) {
   const location = useLocation()
   const { workspaceId } = useWorkspace()
   const shell = useRef<HTMLDivElement>(null)
@@ -52,15 +52,22 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
       <NetworkStatusBanner />
       <main ref={screen} className="screen">
-        <motion.div
-          key={location.pathname}
-          className="screen-stage"
-          initial={reduceMotion ? false : { opacity: 0, y: 7 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={reduceMotion ? { duration: 0.01 } : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {children}
-        </motion.div>
+        {persistentAgent && (
+          <div className="screen-stage" hidden={!isAgent} style={isAgent ? undefined : { display: 'none' }}>
+            {persistentAgent}
+          </div>
+        )}
+        {!isAgent && (
+          <motion.div
+            key={location.pathname}
+            className="screen-stage"
+            initial={reduceMotion ? false : { opacity: 0, y: 7 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={reduceMotion ? { duration: 0.01 } : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {children}
+          </motion.div>
+        )}
       </main>
       {workspaceId && <nav className="bottom-nav" aria-label="主导航">
         <NavItem to="/" label="今日" icon={<Sun size={20} strokeWidth={1.85} />} active={location.pathname === '/'} />

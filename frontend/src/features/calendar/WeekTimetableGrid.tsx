@@ -1,9 +1,9 @@
 import { Check, Grid2x2, List } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { LessonView } from '../../api/types'
-import { addDays, dateKeyInTimeZone, dayNumber, formatTime, weekdayShort } from '../../lib/format'
+import { addDays, dateKeyInTimeZone, dayNumber, formatEndTime, formatTime, formatTimeRange, weekdayShort } from '../../lib/format'
 
-const HOUR_HEIGHT = 44
+const HOUR_HEIGHT = 62
 
 function parseMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number)
@@ -72,47 +72,50 @@ export function WeekTimetableGrid({
   return (
     <section className="week-timetable-card" aria-label="本周课程表">
       <div className="week-timetable-head">
-        <div className="week-timetable-title">
-          <span>WEEK TIMETABLE</span>
-          <div className="week-timetable-legend">
+        <div className="week-timetable-head-row">
+          <div className="week-timetable-title">
+            <span>WEEK TIMETABLE</span>
             <h2>本周课程表</h2>
-            <i className="legend-dot is-oto">一对一</i>
-            <i className="legend-dot is-group">班课</i>
+          </div>
+          <div className="week-style-switch" role="group" aria-label="周课表展示方式">
+            <button
+              type="button"
+              className={displayStyle === 'grid' ? 'is-active' : ''}
+              onClick={() => onDisplayStyleChange('grid')}
+            >
+              {displayStyle === 'grid' && (
+                <motion.span
+                  layoutId="week-style-pill"
+                  className="week-style-pill"
+                  aria-hidden="true"
+                  transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 460, damping: 34 }}
+                />
+              )}
+              <Grid2x2 size={13} aria-hidden="true" />
+              <span>课表</span>
+            </button>
+            <button
+              type="button"
+              className={displayStyle === 'list' ? 'is-active' : ''}
+              onClick={() => onDisplayStyleChange('list')}
+            >
+              {displayStyle === 'list' && (
+                <motion.span
+                  layoutId="week-style-pill"
+                  className="week-style-pill"
+                  aria-hidden="true"
+                  transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 460, damping: 34 }}
+                />
+              )}
+              <List size={13} aria-hidden="true" />
+              <span>列表</span>
+            </button>
           </div>
         </div>
-        <div className="week-style-switch" role="group" aria-label="周课表展示方式">
-          <button
-            type="button"
-            className={displayStyle === 'grid' ? 'is-active' : ''}
-            onClick={() => onDisplayStyleChange('grid')}
-          >
-            {displayStyle === 'grid' && (
-              <motion.span
-                layoutId="week-style-pill"
-                className="week-style-pill"
-                aria-hidden="true"
-                transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 460, damping: 34 }}
-              />
-            )}
-            <Grid2x2 size={13} aria-hidden="true" />
-            <span>课表</span>
-          </button>
-          <button
-            type="button"
-            className={displayStyle === 'list' ? 'is-active' : ''}
-            onClick={() => onDisplayStyleChange('list')}
-          >
-            {displayStyle === 'list' && (
-              <motion.span
-                layoutId="week-style-pill"
-                className="week-style-pill"
-                aria-hidden="true"
-                transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 460, damping: 34 }}
-              />
-            )}
-            <List size={13} aria-hidden="true" />
-            <span>列表</span>
-          </button>
+        <div className="week-timetable-legend">
+          <i className="legend-dot is-oto">一对一</i>
+          <i className="legend-dot is-group">班课</i>
+          <span className="legend-hint">本周 {allActive.length} 节 · 轻触课块看详情</span>
         </div>
       </div>
 
@@ -181,10 +184,15 @@ export function WeekTimetableGrid({
 
                     {dayLessons.map((lesson, lessonIdx) => {
                       const timeText = formatTime(lesson.plannedStartAt, timeZone)
+                      const endText = formatEndTime(lesson.plannedStartAt, lesson.plannedDurationMinutes, timeZone)
+                      const timeRangeText = formatTimeRange(lesson.plannedStartAt, lesson.plannedDurationMinutes, timeZone, '-')
                       const startMin = parseMinutes(timeText)
-                      const durationMin = Math.max(30, lesson.plannedDurationMinutes || 60)
+                      const durationMin = Math.max(15, lesson.plannedDurationMinutes || 60)
                       const top = Math.max(0, ((startMin - startHour * 60) / 60) * HOUR_HEIGHT)
-                      const height = Math.max(28, (durationMin / 60) * HOUR_HEIGHT - 3)
+                      const rawHeight = (durationMin / 60) * HOUR_HEIGHT - 3
+                      const height = Math.max(36, rawHeight)
+                      const isCompact = height < 52
+                      const isTall = height >= 82
                       const isGroup = lesson.lessonType === 'GROUP'
                       const isConfirmed = lesson.status === 'CONFIRMED'
                       const isPicked = selectionMode && selectedIds.includes(lesson.id)
@@ -196,24 +204,34 @@ export function WeekTimetableGrid({
                         <motion.button
                           key={lesson.id}
                           type="button"
-                          className={`week-timetable-block ${isGroup ? 'is-group' : 'is-oto'} ${isConfirmed ? 'is-confirmed' : ''} ${isPicked ? 'is-picked' : ''}`}
+                          className={`week-timetable-block ${isGroup ? 'is-group' : 'is-oto'} ${isConfirmed ? 'is-confirmed' : ''} ${isPicked ? 'is-picked' : ''} ${isCompact ? 'is-compact' : isTall ? 'is-tall' : 'is-medium'}`}
                           style={{ top, height }}
                           initial={reduceMotion ? false : { opacity: 0, y: 6, scale: 0.93 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           transition={reduceMotion ? { duration: 0.01 } : { duration: 0.28, delay: Math.min(0.28, idx * 0.028 + lessonIdx * 0.024), ease: [0.16, 1, 0.3, 1] }}
-                          title={`${timeText} ${lesson.subject.name} · ${lesson.participants.map((s) => s.displayName).join('、')}`}
+                          title={`${timeRangeText}（${durationMin}分钟） ${lesson.subject.name} · ${lesson.participants.map((s) => s.displayName).join('、')}`}
                           onClick={(event) => {
                             event.stopPropagation()
                             if (selectionMode) onToggleSelection(lesson)
                             else onOpenDetails(lesson)
                           }}
                         >
-                          <small className="wt-time">{timeText}</small>
-                          <strong className="wt-subject">{shortSubject(lesson.subject.name)}</strong>
-                          {height >= 50 && studentText && <span className="wt-student">{studentText}</span>}
+                          {isCompact ? (
+                            <>
+                              <strong className="wt-subject">{shortSubject(lesson.subject.name)}</strong>
+                              <small className="wt-time">{timeText}-{endText}</small>
+                            </>
+                          ) : (
+                            <>
+                              <small className="wt-time">{timeText}-{endText}</small>
+                              <strong className="wt-subject">{shortSubject(lesson.subject.name)}</strong>
+                              {studentText && <span className="wt-student">{studentText}</span>}
+                              {isTall && <em className="wt-duration">{durationMin}分钟</em>}
+                            </>
+                          )}
                           {isConfirmed && (
                             <i className="wt-check" aria-label="已记录">
-                              <Check size={9} strokeWidth={3} aria-hidden="true" />
+                              <Check size={8.5} strokeWidth={3} aria-hidden="true" />
                             </i>
                           )}
                         </motion.button>

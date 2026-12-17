@@ -107,6 +107,29 @@ export function formatTime(instant: string, timeZone: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(instant))
 }
 
+export function formatEndTime(instant: string, durationMinutes: number, timeZone: string) {
+  const startMs = new Date(instant).getTime()
+  const safeDuration = Number.isFinite(durationMinutes) && durationMinutes > 0 ? durationMinutes : 60
+  return formatTime(new Date(startMs + safeDuration * 60_000).toISOString(), timeZone)
+}
+
+export function formatTimeRange(instant: string, durationMinutes: number, timeZone: string, separator = ' - ') {
+  return `${formatTime(instant, timeZone)}${separator}${formatEndTime(instant, durationMinutes, timeZone)}`
+}
+
+export function formatTimeRangeFromClock(hhmm: string, durationMinutes: number) {
+  const match = hhmm.match(/^(\d{1,2}):(\d{2})$/)
+  if (!match || !Number.isFinite(durationMinutes) || durationMinutes <= 0) return ''
+  const startTotal = Number(match[1]) * 60 + Number(match[2])
+  const endTotal = startTotal + Math.round(durationMinutes)
+  const nextDay = endTotal >= 24 * 60
+  const endNorm = ((endTotal % (24 * 60)) + 24 * 60) % (24 * 60)
+  const eh = String(Math.floor(endNorm / 60)).padStart(2, '0')
+  const em = String(endNorm % 60).padStart(2, '0')
+  const sh = String(Number(match[1])).padStart(2, '0')
+  return `${sh}:${match[2]} - ${nextDay ? '次日 ' : ''}${eh}:${em}`
+}
+
 export function formatDateTimeInput(instant: string, timeZone: string) {
   const parts = getZonedParts(new Date(instant), timeZone)
   return {

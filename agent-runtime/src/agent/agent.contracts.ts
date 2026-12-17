@@ -130,6 +130,7 @@ export type AgentChatResponse = {
   clarification?: AgentClarification;
   knowledgeSources?: import('../retrieval/knowledge-retrieval.js').KnowledgeSource[];
   notices?: Array<'MEMORY_READ_UNAVAILABLE' | 'MEMORY_SAVE_UNAVAILABLE'>;
+  durationMs?: number;
   traceId: string;
 };
 

@@ -22,6 +22,7 @@ import {
   formatCurrencyFen,
   formatDateHeading,
   formatTime,
+  formatTimeRange,
   dateKeyInTimeZone,
   dateSpanToInstants,
   startOfWeek,
@@ -368,7 +369,7 @@ function LessonLedgerItem({
     <details ref={detailsRef} className={`ledger-item ${isBlocked ? 'blocked' : ''} ${linkedLesson === lesson.id ? 'is-highlighted' : ''}`}>
       <summary>
         <span className="ledger-time">
-          <b>{formatTime(lesson.plannedStartAt, timezone)}</b>
+          <b>{formatTimeRange(lesson.plannedStartAt, lesson.plannedDurationMinutes, timezone, '-')}</b>
           <small>{lesson.lessonType === 'ONE_TO_ONE' ? '1 对 1' : `${lesson.participants.length} 人班课`}</small>
         </span>
         <span className="ledger-main">

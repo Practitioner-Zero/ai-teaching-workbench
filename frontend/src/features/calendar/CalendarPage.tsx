@@ -149,7 +149,19 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
       {mode === 'week' && <WeekView startDate={visibleRange.fromDate} selectedDate={selectedDate} grouped={grouped} timeZone={timeZone} selectionMode={selectionMode} selectedIds={batchSelection} onToggleSelection={(lesson) => setBatchSelection((current) => current.includes(lesson.id) ? current.filter((id) => id !== lesson.id) : [...current, lesson.id])} onSelect={setDate} onConfirm={setConfirmingLesson} onEdit={setEditingLesson} onCancel={setCancellingLesson} onEndRecurring={setEndingRecurringLesson} onOpenDetails={setDetailLesson} />}
       {mode === 'month' && <MonthView selectedDate={selectedDate} grouped={grouped} timeZone={timeZone} weekStartsOn={bootstrapQuery.data.workspace.weekStartsOn} selectionMode={selectionMode} selectedIds={batchSelection} onToggleSelection={(lesson) => setBatchSelection((current) => current.includes(lesson.id) ? current.filter((id) => id !== lesson.id) : [...current, lesson.id])} onSelect={setDate} onOpenDay={() => setMode('day')} onConfirm={setConfirmingLesson} onEdit={setEditingLesson} onCancel={setCancellingLesson} onEndRecurring={setEndingRecurringLesson} onOpenDetails={setDetailLesson} onCreate={() => openCreateLesson()} />}
     </>}
-    {selectionMode && <div className="batch-selection-bar"><span>已选 {batchSelection.length} 节</span><button className="primary-button" type="button" disabled={batchSelection.length === 0} onClick={() => setBatchConfirmOpen(true)}>一起确认</button></div>}
+    {selectionMode && (() => {
+      const selectableCount = visibleLessons.filter((lesson) => getLessonStage(lesson, now) === 'awaitingRecord').length
+      return (
+        <div className="batch-selection-bar">
+          <span>
+            {selectableCount === 0
+              ? '当前范围没有「已结束待记录」的课程（未开课或已确认的课不可批量记课）'
+              : `已选 ${batchSelection.length} / ${selectableCount} 节待记录课程`}
+          </span>
+          <button className="primary-button" type="button" disabled={batchSelection.length === 0} onClick={() => setBatchConfirmOpen(true)}>一起确认</button>
+        </div>
+      )
+    })()}
     <section className="calendar-secondary-actions"><button type="button" onClick={() => setRecurringOpen(true)}><span className="bento-icon-pill" aria-hidden="true"><Repeat size={16} /></span><b>周期排课</b><small>每周固定课一键排齐</small></button><button type="button" onClick={() => { setDate(dateKeyInTimeZone(new Date(), timeZone)); setMode('day') }}><span className="bento-icon-pill" aria-hidden="true"><CalendarCheck2 size={16} /></span><b>回到今天</b><small>一键跳回今日课表</small></button></section>
     <CreateLessonSheet open={createOpen} workspaceId={workspaceId} date={selectedDate} bootstrap={bootstrapQuery.data} templateLesson={createTemplate} onClose={() => setCreateOpen(false)} onCreated={(lesson) => { setDate(dateKeyFromInstant(lesson.plannedStartAt, timeZone)); setMode('day'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />
     <RecurringLessonSheet open={recurringOpen} workspaceId={workspaceId} date={selectedDate} bootstrap={bootstrapQuery.data} onClose={() => setRecurringOpen(false)} onCreated={(result) => { setSavedLesson(undefined); setSavedRecurring(result); const first = [...result.lessons].sort((left, right) => left.plannedStartAt.localeCompare(right.plannedStartAt))[0]; if (first) setDate(dateKeyFromInstant(first.plannedStartAt, timeZone)); setMode('week'); setKeyword(''); setStudentId(''); setSubjectId(''); setLessonType(''); setStatus(''); setSelectionMode(false); setBatchSelection([]) }} />

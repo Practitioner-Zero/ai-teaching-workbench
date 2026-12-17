@@ -49,8 +49,33 @@ export function canResumeGraph(checkpoint: GraphCheckpoint): boolean {
     candidateKey('loop', call.name, call.args) === checkpoint.pending && replayable.has(call.name));
 }
 
+const TOOL_PROGRESS_LABELS: Record<string, string> = {
+  get_teaching_summary: '正在查询课时与课酬数据…',
+  get_workspace_catalog: '正在读取学生与科目目录…',
+  get_pending_lessons: '正在核对待记录课程…',
+  get_scheduled_lessons: '正在查阅已排课程…',
+  get_knowledge_rules: '正在检索教学规则库…',
+  request_clarification: '正在生成补充信息表单…',
+  resolve_schedule_student: '正在核对学生信息…',
+  create_lesson_candidate: '正在生成待确认排课卡片…',
+  create_recurring_schedule_candidate: '正在生成周期排课预览…',
+  create_lesson_mutation_candidate: '正在准备改课/取消候选…',
+  create_confirmation_candidate: '正在生成课后记录候选…',
+  create_student_candidate: '正在准备新增学生候选…',
+  update_student_candidate: '正在准备学生变更候选…',
+  create_subject_candidate: '正在准备新增科目候选…',
+  update_subject_candidate: '正在准备科目变更候选…',
+  create_knowledge_rule_candidate: '正在准备规则保存候选…',
+};
+
 /** Explicit bounded model → sequential tools → model loop; business writes remain approvals. */
-export function createTeachingGraph(model: Model, tools: StructuredToolInterface[], prompt: string, persistence?: GraphPersistence) {
+export function createTeachingGraph(
+  model: Model,
+  tools: StructuredToolInterface[],
+  prompt: string,
+  persistence?: GraphPersistence,
+  onProgress?: (stage: string, label: string) => Promise<void> | void,
+) {
   const directory = new Map(tools.map((item) => [item.name, item]));
   const restored = persistence?.checkpoint ? graphCheckpointSchema.parse(persistence.checkpoint) : undefined;
   const save = async (state: typeof State.State, phase: GraphCheckpoint['phase'], pending?: string) => {
@@ -71,6 +96,9 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
       if (state.tokens >= 240_000) throw Object.assign(new Error('Model token budget reached'), { code: 'AGENT_BUDGET_EXCEEDED' });
       const input = await prepareModelContext(prompt, state.messages);
       config.signal?.throwIfAborted();
+      if (state.rounds > 0) {
+        await onProgress?.('compose', '已拿到业务数据，正在整理最终回复…');
+      }
       const response = await model.invoke(input, config);
       const tokens = state.tokens + (modelUsage(response).totalTokens ?? 0);
       if (tokens >= 240_000) {
@@ -108,6 +136,7 @@ export function createTeachingGraph(model: Model, tools: StructuredToolInterface
             );
             if (hasConflictingWithResolve)
               throw Object.assign(new Error('Resolve one student before further tools'), { status: 422 });
+            await onProgress?.(`tool:${call.name}`, TOOL_PROGRESS_LABELS[call.name] ?? '正在处理教学数据…');
             const result = await selected.invoke(call.args, config);
             receipt = { content: typeof result === 'string' ? result : JSON.stringify(result), failed: false };
           } catch (error) {

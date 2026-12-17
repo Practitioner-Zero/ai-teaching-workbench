@@ -104,7 +104,11 @@ export class AgentService implements OnModuleDestroy {
     }
   }
 
-  async handleResume(body: unknown, headers: { requestedWith?: string; cookie?: string }): Promise<AgentServiceResult> {
+  async handleResume(
+    body: unknown,
+    headers: { requestedWith?: string; cookie?: string; clientIp?: string },
+    control: InvocationControl & { onStart?: () => void } = {},
+  ): Promise<AgentServiceResult> {
     const traceId = crypto.randomUUID();
     const identity = runIdentitySchema.safeParse(body);
     if (headers.requestedWith !== 'XMLHttpRequest') return { status: 403, body: { code: 'CSRF_REJECTED', message: '请重新打开页面后再试。', traceId } };
@@ -121,7 +125,13 @@ export class AgentService implements OnModuleDestroy {
       if ((saved.graph && !canResumeGraph(saved.graph)) || (saved.coordinator && !canResumeCoordinator(saved.coordinator))) return { status: 409, body: { code: 'AGENT_TOOL_OUTCOME_UNKNOWN', message: '有一步操作的结果还需要核对，暂时不能继续。', traceId } };
       const input = agentRequestSchema.parse(saved.input);
       if (input.workspaceId !== workspaceId || input.conversationId !== conversationId || input.requestId !== requestId) throw new Error('Run identity mismatch');
-      return await this.handleChat(input, headers, {}, true);
+      return await this.handleChat(input, headers, {
+        ...control,
+        onStart: () => {
+          control.onStart?.();
+          void control.onProgress?.('resume', '已读取上次进度，正在继续处理…');
+        },
+      }, true);
     } catch (error) {
       const status = isServiceIdentityFailure(error) ? 503 : getHttpStatus(error);
       return { status: status === 401 || status === 403 || status === 409 ? status : 503, body: { code: status === 401 ? 'UNAUTHENTICATED' : status === 403 ? 'WORKSPACE_FORBIDDEN' : 'AGENT_RECOVERY_UNAVAILABLE', message: '暂时无法继续，请先核对处理结果。', traceId } };
@@ -157,6 +167,12 @@ export class AgentService implements OnModuleDestroy {
         const marker = z.object({ version: z.literal(1), termination: z.enum(['FAILED', 'CANCELLED']).optional(), reasonCode: z.string().max(64).optional() }).strict().safeParse(JSON.parse(run.resultJson ?? '{}'));
         snapshot.state = marker.success && marker.data.termination === 'CANCELLED' ? 'CANCELLED' : 'FAILED';
         if (marker.success && marker.data.reasonCode) snapshot.reasonCode = marker.data.reasonCode;
+        try {
+          const saved = run.checkpointJson ? executionCheckpointSchema.parse(JSON.parse(run.checkpointJson)) : undefined;
+          snapshot.resumable = !cancel && !!saved && (!saved.graph || canResumeGraph(saved.graph)) && (!saved.coordinator || canResumeCoordinator(saved.coordinator));
+        } catch {
+          snapshot.resumable = false;
+        }
       } else if (run) {
         snapshot.state = cancel
           ? this.options.redisControl && await this.options.redisControl.cancel(parsed.data) ? 'STOPPING' : 'UNKNOWN'
@@ -401,12 +417,14 @@ export class AgentService implements OnModuleDestroy {
         } catch (error) { rethrowControlFailure(error); memoryUnavailable(); }
       }
       control.signal?.throwIfAborted();
+      const totalDurationMs = Math.max(1, Date.now() - startedAt);
+      payload.durationMs = totalDurationMs;
       if (claim?.claimed) await inContext(() => this.options.runStore!.complete(parsed.data, claim!.ownerToken, { version: 1, response: payload, pending: nextPending }));
       if (nextPending) this.questions.set(conversationKey, nextPending);
       else this.questions.delete(conversationKey);
       this.sessions.append(parsed.data.workspaceId, parsed.data.conversationId, newTurns);
       this.completedRequests.set(cacheKey, { expiresAt: Date.now() + REQUEST_CACHE_TTL_MS, response: payload });
-      this.logEvent("agent_request", { traceId, workspaceId: parsed.data.workspaceId, requestId: parsed.data.requestId, status: "SUCCESS", durationMs: Date.now() - startedAt });
+      this.logEvent("agent_request", { traceId, workspaceId: parsed.data.workspaceId, requestId: parsed.data.requestId, status: "SUCCESS", durationMs: totalDurationMs });
       return { status: 200, body: payload };
     } catch (error) {
       const coordinationLost = control.signal?.reason instanceof ControlUnavailable;

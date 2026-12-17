@@ -36,6 +36,7 @@ const durableSchema = z.object({
     steps: z.array(taskResultSchema).max(20).optional(),
     knowledgeSources: z.array(knowledgeSourceSchema).max(20).optional(),
     notices: z.array(z.enum(['MEMORY_READ_UNAVAILABLE', 'MEMORY_SAVE_UNAVAILABLE'])).max(2).optional(),
+    durationMs: z.number().int().min(0).optional(),
   }).strict(),
   pending: pendingSchema.optional(),
 }).strict().superRefine((result, context) => {

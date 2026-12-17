@@ -6,7 +6,7 @@ import { getRequestError } from '../../api/errors'
 import type { BootstrapView, LessonType, LessonView, UpdateLessonRequest } from '../../api/types'
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
-import { formatDateTimeInput, localDateTimeToIso } from '../../lib/format'
+import { formatDateTimeInput, formatTimeRangeFromClock, localDateTimeToIso } from '../../lib/format'
 import { countStudentsByGrade, formatStudentMeta, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
 import { formatPastLessonWarning, isPastDateTime } from '../../lib/pastDate'
 import { isCalendarDate } from '../../lib/navigationDate'
@@ -174,6 +174,13 @@ export function EditLessonSheet({ lesson, workspaceId, bootstrap, onClose, onSav
             </div>
           )}
           <Field label="计划时长（分钟）" error={errors.duration}><TextInput type="number" min="1" max="720" value={form.duration} onChange={(event) => setForm((current) => current ? ({ ...current, duration: event.target.value }) : current)} /></Field>
+          {formatTimeRangeFromClock(form.time, Number(form.duration)) && (
+            <div className="lesson-time-preview" role="status">
+              <span>调整后时段</span>
+              <b>{formatTimeRangeFromClock(form.time, Number(form.duration))}</b>
+              <span>（{Number(form.duration)} 分钟）</span>
+            </div>
+          )}
           {submitError && <div className="inline-error" role="alert"><b>{submitError.message}</b>{submitError.traceId && <span>追踪编号：{submitError.traceId}</span>}</div>}
         </form>
       )}

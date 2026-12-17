@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, ArrowUp, ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Coins, Copy, Mic, MicOff, PauseCircle, PencilLine, Repeat, RotateCcw, Sparkles, Square, X } from 'lucide-react'
+import { AlertCircle, ArrowUp, ArrowUpRight, BookmarkPlus, CalendarPlus, Check, ClipboardCheck, Clock, Coins, Copy, Mic, MicOff, PauseCircle, PencilLine, Repeat, RotateCcw, Sparkles, Square, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { agentStreamFetch, agentStreamUrl, agentCandidateApi, agentApi, ApiRequestError } from '../../api/client'
 import { describeAgentInterruption, getRequestError } from '../../api/errors'
@@ -172,6 +172,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const editInputRef = useRef<HTMLTextAreaElement>(null)
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
+  const [resuming, setResuming] = useState(false)
   const [resumable, setResumable] = useState(false)
   const [hasNewReply, setHasNewReply] = useState(false)
   const [initialMessageIds] = useState(() => new Set(historyMessages(history).map((message) => message.id)))
@@ -224,6 +225,8 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   const userScrolledUp = useRef(false)
   const lastScrollTop = useRef(0)
   const submitting = useRef(false)
+  const turnStartedAt = useRef<number | null>(null)
+  const [durationMsByMsgId, setDurationMsByMsgId] = useState<Record<string, number>>({})
 
   useEffect(() => {
     if (!draft && composer.current) composer.current.style.height = ''
@@ -281,6 +284,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       if (isAbort || recoveringStream.current || lifecycle.current?.signal.aborted) return
       if (preflightFailure.current) { rejectClarification(); return }
       if (!isError && !isDisconnect && messageResult(reply)) {
+        if (turnStartedAt.current != null) {
+          const elapsed = Math.max(1, Date.now() - turnStartedAt.current)
+          setDurationMsByMsgId((prev) => ({ ...prev, [reply.id]: elapsed }))
+          turnStartedAt.current = null
+        }
         acceptClarification()
         setAcceptedQuestionsForNext(reply)
         setRunState('COMPLETED')
@@ -520,10 +528,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       }
       if (userScrolledUp.current && nextHeight > height) setHasNewReply(true)
       height = nextHeight
+      if (panel.clientHeight === 0) return
       if (!userScrolledUp.current && messagesCountRef.current > 0 && !frame) {
         frame = requestAnimationFrame(() => {
           frame = 0
-          if (!userScrolledUp.current && busyRef.current && messagesCountRef.current > 0) scrollLatestIntoView(panel)
+          if (panel.clientHeight > 0 && !userScrolledUp.current && busyRef.current && messagesCountRef.current > 0) scrollLatestIntoView(panel)
         })
       }
     })
@@ -539,8 +548,8 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     const panel = transcript.current
     if (!panel) return
     const keepFollowing = () => {
-      if (userScrolledUp.current || messagesCountRef.current === 0) return
-      requestAnimationFrame(() => { scrollLatestIntoView(panel) })
+      if (panel.clientHeight === 0 || userScrolledUp.current || messagesCountRef.current === 0) return
+      requestAnimationFrame(() => { if (panel.clientHeight > 0) scrollLatestIntoView(panel) })
     }
     window.addEventListener('resize', keepFollowing)
     window.visualViewport?.addEventListener('resize', keepFollowing)
@@ -623,6 +632,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     nearBottom.current = true
     setHasNewReply(false)
     try {
+      turnStartedAt.current = Date.now()
       await sendMessage({ id: 'user:' + nextRequestId, role: 'user', parts: [{ type: 'text', text: value }] })
     } finally {
       submitting.current = false
@@ -635,13 +645,27 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     const mountedSignal = lifecycle.current?.signal
     checkingRef.current = true
     setChecking(true)
+    setResuming(resume)
     setResumable(false)
+    if (resume) {
+      turnStartedAt.current = Date.now()
+      setRunState('RUNNING')
+      setLiveProgressLabel('正在读取上次进度并继续…')
+    }
     try {
       const timeout = AbortSignal.timeout(resume ? 120000 : 15000)
       const requestSignal = AbortSignal.any([timeout, ...(signal ? [signal] : []), ...(mountedSignal ? [mountedSignal] : [])])
       const runIdentity = pickRunIdentity(target)
       const snapshot: AgentRunSnapshot = resume
-        ? { requestId: target.requestId, conversationId: target.conversationId, state: 'COMPLETED', response: await agentApi.resume(runIdentity, requestSignal) }
+        ? {
+            requestId: target.requestId,
+            conversationId: target.conversationId,
+            state: 'COMPLETED',
+            response: await agentApi.resumeStream(runIdentity, {
+              signal: requestSignal,
+              onProgress: (_stage, label) => setLiveProgressLabel(label),
+            }),
+          }
         : await (cancel ? agentApi.cancel(runIdentity, requestSignal) : agentApi.status(runIdentity, requestSignal))
       if (requestSignal.aborted || identity.current?.requestId !== target.requestId) return
       if (snapshot.requestId !== target.requestId || snapshot.conversationId !== target.conversationId) throw new Error('Recovery identity mismatch')
@@ -654,9 +678,18 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
         if (!snapshot.response) throw new Error('Missing recovered response')
         acceptClarification(answeredQuestionId())
         const result = snapshot.response
+        const recoveredId = 'recovered:' + target.requestId
+        if (turnStartedAt.current != null) {
+          const elapsed = Math.max(1, Date.now() - turnStartedAt.current)
+          setDurationMsByMsgId((prev) => ({ ...prev, [recoveredId]: result.durationMs ?? elapsed }))
+          turnStartedAt.current = null
+        }
+        if (!resume) {
+          setFinishedTypingIds((prev) => new Set([...prev, recoveredId]))
+        }
         setMessages((current) => {
           const recoveredMsg: ChatMessage = {
-            id: 'recovered:' + target.requestId,
+            id: recoveredId,
             role: 'assistant',
             parts: [{ type: 'text', text: result.answer }, { type: 'data-result', data: result }],
           }
@@ -697,7 +730,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
       }
     } finally {
       checkingRef.current = false
-      if (!mountedSignal?.aborted) setChecking(false)
+      if (!mountedSignal?.aborted) {
+        setChecking(false)
+        setResuming(false)
+      }
     }
   }
 
@@ -1001,6 +1037,15 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                       </span>
                     )}
                     {!isStreaming && !!candidates.length && <span className="agent-role-tag">待确认 {candidates.length} 项</span>}
+                    {!isStreaming && (durationMsByMsgId[entry.id] ?? result?.durationMs) != null && (
+                      <time
+                        className="agent-role-duration"
+                        aria-label={`本次完整处理耗时 ${formatTurnDuration(durationMsByMsgId[entry.id] ?? result!.durationMs!)}`}
+                      >
+                        <Clock size={10.5} strokeWidth={2.2} aria-hidden="true" />
+                        <span>耗时 {formatTurnDuration(durationMsByMsgId[entry.id] ?? result!.durationMs!)}</span>
+                      </time>
+                    )}
                   </div>
                 )}
 
@@ -1237,10 +1282,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                 </span>
                 <span className="agent-role-name">小序</span>
                 <span className="agent-role-tag is-live">
-                  {runState === 'STOPPING' ? '停止中' : checking ? '核对中' : '思考中'}
+                  {runState === 'STOPPING' ? '停止中' : resuming ? '继续中' : checking ? '核对中' : '思考中'}
                 </span>
               </div>
-              <ThinkingStatusCard stopping={runState === 'STOPPING'} checking={checking} progressLabel={liveProgressLabel} />
+              <ThinkingStatusCard stopping={runState === 'STOPPING'} checking={checking && !resuming} progressLabel={liveProgressLabel} />
             </motion.article>
           )}
 
@@ -1694,6 +1739,15 @@ function readSavedRetry(key: string): SavedRetryTurn | undefined {
   } catch { /* Ignore invalid retry draft. */ }
 }
 
+function formatTurnDuration(ms: number): string {
+  const safeMs = Math.max(100, ms)
+  if (safeMs < 60_000) return `${(safeMs / 1000).toFixed(1)}s`
+  const totalSec = Math.round(safeMs / 1000)
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  return `${mins}分${String(secs).padStart(2, '0')}秒`
+}
+
 function ThinkingStatusCard({
   stopping = false,
   checking = false,
@@ -1703,10 +1757,11 @@ function ThinkingStatusCard({
   checking?: boolean
   progressLabel?: string
 }) {
-  const [elapsedSec, setElapsedSec] = useState(0)
+  const [elapsedMs, setElapsedMs] = useState(0)
   useEffect(() => {
-    setElapsedSec(0)
-    const timer = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000)
+    const started = Date.now()
+    setElapsedMs(0)
+    const timer = window.setInterval(() => setElapsedMs(Date.now() - started), 100)
     return () => window.clearInterval(timer)
   }, [stopping, checking])
 
@@ -1721,8 +1776,10 @@ function ThinkingStatusCard({
       <div className="agent-thinking-head">
         <span className="agent-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
         <span className="agent-thinking-shimmer">{stageLabel}</span>
-        {elapsedSec >= 1 && !stopping && (
-          <time className="agent-thinking-timer" aria-label={`已等待 ${elapsedSec} 秒`}>{elapsedSec}s</time>
+        {elapsedMs >= 100 && !stopping && (
+          <time className="agent-thinking-timer" aria-label={`已等待 ${formatTurnDuration(elapsedMs)}`}>
+            {formatTurnDuration(elapsedMs)}
+          </time>
         )}
       </div>
       {!stopping && (
@@ -1771,7 +1828,7 @@ function InterruptedTurnCard({
             </button>
           )}
           {onRetry && (
-            <button className="agent-interrupted-btn is-primary" type="button" disabled={disabled} onClick={onRetry}>
+            <button className={`agent-interrupted-btn${canResume ? '' : ' is-primary'}`} type="button" disabled={disabled} onClick={onRetry}>
               <RotateCcw size={13} aria-hidden="true" />
               <span>重新生成</span>
             </button>

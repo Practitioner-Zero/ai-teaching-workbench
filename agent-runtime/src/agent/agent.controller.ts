@@ -162,6 +162,83 @@ export class AgentController {
     return response.code(result.status).send(result.body);
   }
 
+  @Post('api/agent/runs/resume/stream')
+  async resumeRunStream(
+    @Body() body: unknown,
+    @Headers('x-requested-with') requestedWith: string | undefined,
+    @Headers('cookie') cookie: string | undefined,
+    @Headers('x-custom-llm-base-url') customBaseUrl: string | undefined,
+    @Headers('x-custom-llm-model') customModelName: string | undefined,
+    @Headers('x-custom-llm-api-key') customApiKey: string | undefined,
+    @Req() request: any,
+    @Res() response: any,
+  ) {
+    const forwardedFor = request?.headers?.['x-forwarded-for'];
+    const clientIp = (typeof forwardedFor === 'string' && forwardedFor.trim()
+      ? forwardedFor.split(',')[0].trim()
+      : (typeof request?.headers?.['x-real-ip'] === 'string' && request.headers['x-real-ip'].trim())
+        || request?.ip
+        || request?.raw?.socket?.remoteAddress
+        || undefined);
+    const customModelResult = parseCustomModelHeaders({ baseUrl: customBaseUrl, model: customModelName, apiKey: customApiKey });
+    if (customModelResult.error) {
+      return response.code(400).send({ code: 'INVALID_CUSTOM_MODEL_CONFIG', message: customModelResult.error, traceId: crypto.randomUUID() });
+    }
+    const controller = new AbortController();
+    const output = new PassThrough({ highWaterMark: 32 * 1024 });
+    const textId = crypto.randomUUID();
+    let started = false;
+    let receivedText = false;
+    const cancel = () => { if (!response.raw.writableFinished) controller.abort(); };
+    response.raw.on('close', cancel);
+    const write = async (chunk: UIStreamChunk) => {
+      controller.signal.throwIfAborted();
+      if (!output.write(encodeSse(chunk))) await once(output, 'drain', { signal: controller.signal });
+    };
+    try {
+      const result = await this.agentService.handleResume(body, { requestedWith, cookie, clientIp }, {
+        signal: controller.signal,
+        customModel: customModelResult.config,
+        onStart: () => {
+          started = true;
+          response.code(200).headers({
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache, no-transform',
+            'x-accel-buffering': 'no',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          }).send(output);
+          output.write(encodeSse({ type: 'start', messageId: crypto.randomUUID() }));
+          output.write(encodeSse({ type: 'text-start', id: textId }));
+        },
+        onText: async (delta) => {
+          receivedText = true;
+          await write({ type: 'text-delta', id: textId, delta });
+        },
+        onProgress: async (stage, label) => {
+          if (!started || controller.signal.aborted) return;
+          await write({ type: 'data-progress', data: { stage, label } });
+        },
+      });
+      if (!started) return response.code(result.status).send(result.body);
+      if (controller.signal.aborted) return;
+      if ('answer' in result.body) {
+        if (!receivedText) await write({ type: 'text-delta', id: textId, delta: result.body.answer });
+        await write({ type: 'text-end', id: textId });
+        await write({ type: 'data-result', data: result.body });
+        await write({ type: 'finish', finishReason: 'stop' });
+      } else {
+        await write({ type: 'data-failure', data: { code: result.body.code, status: result.status, traceId: result.body.traceId,
+          details: result.body.code === 'AGENT_CLARIFICATION_INVALID' ? result.body.details : undefined } });
+        await write({ type: 'error', errorText: result.body.message });
+      }
+      output.end('data: [DONE]\n\n');
+    } finally {
+      response.raw.removeListener('close', cancel);
+      if (!output.writableEnded) output.end();
+    }
+    return response;
+  }
+
   @Post('api/agent/runs/cancel')
   async cancelRun(@Body() body: unknown, @Headers('x-requested-with') requestedWith: string | undefined,
                   @Headers('cookie') cookie: string | undefined, @Res() response: any) {
