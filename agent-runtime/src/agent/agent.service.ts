@@ -437,17 +437,19 @@ export class AgentService implements OnModuleDestroy {
       const modelAuthFailed = !cancelled && (errorName === 'AuthenticationError' || errorName === 'PermissionDeniedError' || (Boolean(control.customModel) && (status === 401 || status === 403)));
       const rateLimited = !cancelled && (status === 429 || errorName === 'RateLimitError');
       const budgetExceeded = !cancelled && errorCode === 'AGENT_BUDGET_EXCEEDED';
+      const contextExceeded = !cancelled && errorCode === 'AGENT_CONTEXT_EXCEEDED';
       const modelUnavailable = !cancelled && !timedOut && !modelAuthFailed && !rateLimited && (errorName === 'APIConnectionError' || errorName === 'InternalServerError' || errorName === 'NotFoundError');
       const classifiedCode = !modelAuthFailed && status === 401 ? 'UNAUTHENTICATED'
         : !modelAuthFailed && status === 403 ? 'WORKSPACE_FORBIDDEN'
           : uncertain ? 'AGENT_RECOVERY_UNAVAILABLE'
             : cancelled ? 'AGENT_CANCELLED'
               : timedOut ? 'AGENT_REQUEST_TIMEOUT'
-                : budgetExceeded ? 'AGENT_BUDGET_EXCEEDED'
-                  : rateLimited ? 'AGENT_RATE_LIMITED'
-                    : modelAuthFailed ? 'AGENT_MODEL_AUTH_FAILED'
-                      : modelUnavailable ? 'AGENT_MODEL_UNAVAILABLE'
-                        : 'AGENT_QUERY_FAILED';
+                : contextExceeded ? 'AGENT_CONTEXT_EXCEEDED'
+                  : budgetExceeded ? 'AGENT_BUDGET_EXCEEDED'
+                    : rateLimited ? 'AGENT_RATE_LIMITED'
+                      : modelAuthFailed ? 'AGENT_MODEL_AUTH_FAILED'
+                        : modelUnavailable ? 'AGENT_MODEL_UNAVAILABLE'
+                          : 'AGENT_QUERY_FAILED';
       if (claim?.claimed && !uncertain) await inContext(() => this.options.runStore!.fail(parsed.data, claim!.ownerToken, cancelled ? 'CANCELLED' : 'FAILED', classifiedCode)).catch(() => undefined);
       const zodIssues = error instanceof z.ZodError
         ? error.issues.slice(0, 5).map(issue => `${issue.path.join('.') || '<root>'}:${issue.code}`).join(', ')
@@ -472,6 +474,7 @@ export class AgentService implements OnModuleDestroy {
         AGENT_RECOVERY_UNAVAILABLE: '刚才连接中断，暂不确定最后一步是否完成；请先核对课表，避免重复排课。',
         AGENT_CANCELLED: '你刚刚暂停了回复或切换了页面，课表与课酬账目未发生改动。',
         AGENT_REQUEST_TIMEOUT: '这次思考等待时间较长，为免久等已自动停下；请先核对已有结果，再继续安排。',
+        AGENT_CONTEXT_EXCEEDED: '本次查询涉及的课程数据较多，建议点右上角「+ 新对话」或缩小日期范围后再试。',
         AGENT_BUDGET_EXCEEDED: '这句话包含的安排步骤较多，建议拆成一两句更具体的指令再试。',
         AGENT_RATE_LIMITED: '当前提问较密集或模型通道正忙，稍等几秒再试即可。',
         AGENT_MODEL_AUTH_FAILED: '自定义模型密钥未通过校验或余额不足，请到「我的 → 自定义模型 API」核对。',

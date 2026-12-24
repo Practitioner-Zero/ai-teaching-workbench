@@ -40,7 +40,7 @@ class EmailVerificationAndRateLimitTest {
 
     @BeforeEach
     void setUp() {
-        delivery = new EmailDeliveryService("", "课间 <noreply@example.com>", true);
+        delivery = new EmailDeliveryService("", "课序 <noreply@example.com>", true);
         verification = new EmailVerificationService(codeRepo, userRepo, delivery);
         lenient().when(userRepo.findByEmail(any())).thenReturn(null);
         lenient().when(codeRepo.countByEmailSince(any(), any())).thenReturn(0L);

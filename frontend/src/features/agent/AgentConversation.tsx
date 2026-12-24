@@ -473,19 +473,18 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
   busyRef.current = busy
   const prevMessageCountRef = useRef(messages.length)
   const prevBusyRef = useRef(busy)
+  const programmaticScrollRef = useRef(false)
+  const touchStartYRef = useRef<number | null>(null)
 
   function scrollLatestIntoView(panel: HTMLDivElement) {
-    const content = transcriptContent.current
-    const lastTurn = content?.querySelector<HTMLElement>('.agent-turn:last-of-type')
-    const hasClarificationForm = Boolean(lastTurn?.querySelector('.agent-clarification'))
-    if (lastTurn && (hasClarificationForm || lastTurn.offsetHeight > panel.clientHeight * 0.85)) {
-      panel.scrollTop = Math.max(0, lastTurn.offsetTop - 12)
-    } else {
-      panel.scrollTop = panel.scrollHeight
-    }
+    programmaticScrollRef.current = true
+    panel.scrollTop = panel.scrollHeight
     lastScrollTop.current = panel.scrollTop
     nearBottom.current = true
     setHasNewReply(false)
+    requestAnimationFrame(() => {
+      programmaticScrollRef.current = false
+    })
   }
 
   useLayoutEffect(() => {
@@ -522,17 +521,22 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
     let height = content.getBoundingClientRect().height
     const observer = new ResizeObserver(() => {
       const nextHeight = content.getBoundingClientRect().height
-      if (messagesCountRef.current === 0 || !busyRef.current) {
+      const grew = nextHeight > height + 1
+      if (messagesCountRef.current === 0) {
         height = nextHeight
         return
       }
-      if (userScrolledUp.current && nextHeight > height) setHasNewReply(true)
+      if (userScrolledUp.current && grew && (busyRef.current || nextHeight > panel.clientHeight)) {
+        setHasNewReply(true)
+      }
       height = nextHeight
-      if (panel.clientHeight === 0) return
+      if (panel.clientHeight === 0 || !grew) return
       if (!userScrolledUp.current && messagesCountRef.current > 0 && !frame) {
         frame = requestAnimationFrame(() => {
           frame = 0
-          if (panel.clientHeight > 0 && !userScrolledUp.current && busyRef.current && messagesCountRef.current > 0) scrollLatestIntoView(panel)
+          if (panel.clientHeight > 0 && !userScrolledUp.current && messagesCountRef.current > 0) {
+            scrollLatestIntoView(panel)
+          }
         })
       }
     })
@@ -915,9 +919,27 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
             nearBottom.current = false
           }
         }}
+        onTouchStart={(event) => {
+          touchStartYRef.current = event.touches[0]?.clientY ?? null
+        }}
+        onTouchMove={(event) => {
+          const y = event.touches[0]?.clientY
+          if (touchStartYRef.current !== null && typeof y === 'number' && y - touchStartYRef.current > 14) {
+            // Finger dragging downward = scrolling up to read earlier messages
+            userScrolledUp.current = true
+            nearBottom.current = false
+          }
+        }}
+        onTouchEnd={() => {
+          touchStartYRef.current = null
+        }}
         onScroll={() => {
           const panel = transcript.current
           if (!panel) return
+          if (programmaticScrollRef.current) {
+            lastScrollTop.current = panel.scrollTop
+            return
+          }
           const distanceToBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight
           if (distanceToBottom < 64) {
             userScrolledUp.current = false
@@ -1134,6 +1156,7 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                               text={part.text}
                               animate={animateText}
                               streaming={isStreaming}
+                              knowledgeSources={result?.knowledgeSources}
                               onStart={animateText ? () => markTypingActive(entry.id) : undefined}
                               onComplete={animateText ? () => markTypingDone(entry.id) : undefined}
                             />
@@ -1230,17 +1253,42 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
                     ))}
 
                     {!!result?.knowledgeSources?.length && (
-                      <details className="agent-knowledge-sources">
-                        <summary>查看规则参考 · {result.knowledgeSources.length} 条</summary>
-                        <p>这些是回复当时检索的参考，规则可能已更新。涉及课时和课酬，请以工作台确认的记录为准。</p>
-                        {result.knowledgeSources.map((source) => (
-                          <section key={source.ruleId}>
-                            <b>{source.title}</b>
-                            <p>{source.content}</p>
-                            <small>规则更新时间：{new Date(source.updatedAt).toLocaleString('zh-CN')} · 检索时间：{new Date(source.retrievedAt).toLocaleString('zh-CN')}</small>
-                          </section>
-                        ))}
-                      </details>
+                      <>
+                        <div className="agent-rule-citation-bar" aria-label="引用规则快捷跳转">
+                          <span className="agent-rule-citation-bar-label">引用规则</span>
+                          {result.knowledgeSources.map((source) => (
+                            <Link
+                              key={source.ruleId}
+                              className="agent-rule-citation-link is-pill"
+                              to={`/settings/knowledge-rules?ruleId=${encodeURIComponent(source.ruleId)}`}
+                              title={`跳转到知识库查看《${source.title}》`}
+                            >
+                              <span>《{source.title}》</span>
+                              <ArrowUpRight size={11.5} aria-hidden="true" />
+                            </Link>
+                          ))}
+                        </div>
+                        <details className="agent-knowledge-sources">
+                          <summary>查看规则参考 · {result.knowledgeSources.length} 条</summary>
+                          <p>这些是回复当时检索的参考，规则可能已更新。点击任意规则可直接跳转定位到教学知识库。</p>
+                          {result.knowledgeSources.map((source) => (
+                            <section key={source.ruleId}>
+                              <div className="agent-knowledge-source-head">
+                                <b>{source.title}</b>
+                                <Link
+                                  className="agent-rule-citation-link is-pill"
+                                  to={`/settings/knowledge-rules?ruleId=${encodeURIComponent(source.ruleId)}`}
+                                >
+                                  <span>定位到规则</span>
+                                  <ArrowUpRight size={11} aria-hidden="true" />
+                                </Link>
+                              </div>
+                              <p>{source.content}</p>
+                              <small>规则更新时间：{new Date(source.updatedAt).toLocaleString('zh-CN')} · 检索时间：{new Date(source.retrievedAt).toLocaleString('zh-CN')}</small>
+                            </section>
+                          ))}
+                        </details>
+                      </>
                     )}
 
                     {result?.notices?.map((code) => (
@@ -1433,7 +1481,11 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
               type="button"
               className="agent-clear-draft"
               aria-label="清空输入"
-              onClick={() => { if (voice.listening) void voice.stop(); setDraft('') }}
+              onClick={() => {
+                if (voice.listening) void voice.stop()
+                setDraft('')
+                if (composer.current) composer.current.style.height = ''
+              }}
             >
               <X size={13} aria-hidden="true" />
             </button>
@@ -1457,10 +1509,10 @@ export function AgentConversation({ workspaceId, conversationId, history, onLock
               type="button"
               disabled={checking || runState === 'STOPPING'}
               aria-label="停止回复"
+              title="停止回复"
               onClick={() => void recover(true)}
             >
-              <Square size={10} fill="currentColor" aria-hidden="true" />
-              <span>停止</span>
+              <Square size={12} fill="currentColor" aria-hidden="true" />
             </button>
           ) : (
             <button
@@ -1596,12 +1648,14 @@ function TypewriterMarkdown({
   text,
   animate,
   streaming = false,
+  knowledgeSources,
   onStart,
   onComplete,
 }: {
   text: string
   animate: boolean
   streaming?: boolean
+  knowledgeSources?: AgentChatResponse['knowledgeSources']
   onStart?: () => void
   onComplete?: () => void
 }) {
@@ -1694,7 +1748,7 @@ function TypewriterMarkdown({
       onClick={typing ? skipToEnd : undefined}
       title={typing ? '轻触可立即显示全文' : undefined}
     >
-      {formatAgentAnswer(typing ? text.slice(0, visibleLength) : text)}
+      {formatAgentAnswer(typing ? text.slice(0, visibleLength) : text, knowledgeSources)}
     </div>
   )
 }

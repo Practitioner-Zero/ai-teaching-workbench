@@ -155,6 +155,63 @@ class CompensationCalculatorTest {
         assertThat(result.blockReason()).isEqualTo(CompensationBlockReason.OUTCOME_POLICY_MISSING);
     }
 
+    @Test
+    void basePlusHourlyWithoutObligationPaysFromFirstMinute() {
+        CompensationRule rule = new CompensationRule(
+                300_000, 0, BottomSalaryStrategy.FULL, DurationBasis.ACTUAL,
+                ThresholdStrategy.SPLIT_BY_MINUTE, HeadcountBasis.ACTUAL_ATTENDANCE,
+                15_000, List.of(new RateBand(2, 6, 20_000)), Map.of());
+
+        LessonCompensationResult lessonResult = calculator.calculateLesson(oneToOne(LessonOutcome.COMPLETED, 90), rule, 0);
+        BaseSalaryCandidate base = calculator.calculateBaseSalaryCandidate(rule, 90);
+
+        assertThat(lessonResult.obligationMinutes()).isZero();
+        assertThat(lessonResult.performanceMinutes()).isEqualTo(90);
+        assertThat(lessonResult.performancePayFen()).isEqualTo(22_500);
+        assertThat(lessonResult.compensationBlocked()).isFalse();
+        assertThat(base.amountFen()).isEqualTo(300_000);
+        assertThat(base.requiresManualConfirmation()).isFalse();
+    }
+
+    @Test
+    void hourlyOnlyWithoutBaseOrObligationPaysEveryLessonWithZeroBase() {
+        CompensationRule rule = new CompensationRule(
+                0, 0, BottomSalaryStrategy.FULL, DurationBasis.ACTUAL,
+                ThresholdStrategy.SPLIT_BY_MINUTE, HeadcountBasis.ACTUAL_ATTENDANCE,
+                18_000, List.of(new RateBand(2, 6, 24_000)), Map.of());
+
+        LessonCompensationResult oneToOneResult = calculator.calculateLesson(oneToOne(LessonOutcome.COMPLETED, 60), rule, 0);
+        LessonCompensationResult groupResult = calculator.calculateLesson(groupLesson(LessonOutcome.COMPLETED, 60, 4), rule, 0);
+        BaseSalaryCandidate base = calculator.calculateBaseSalaryCandidate(rule, 120);
+
+        assertThat(oneToOneResult.obligationMinutes()).isZero();
+        assertThat(oneToOneResult.performancePayFen()).isEqualTo(18_000);
+        assertThat(groupResult.performancePayFen()).isEqualTo(24_000);
+        assertThat(base.amountFen()).isZero();
+        assertThat(base.requiresManualConfirmation()).isFalse();
+    }
+
+    @Test
+    void hoursOnlyModeCountsMinutesWithZeroPayAndNoBlock() {
+        CompensationRule rule = new CompensationRule(
+                0, 0, BottomSalaryStrategy.FULL, DurationBasis.ACTUAL,
+                ThresholdStrategy.SPLIT_BY_MINUTE, HeadcountBasis.ACTUAL_ATTENDANCE,
+                0, List.of(new RateBand(2, 6, 0)), Map.of());
+
+        LessonCompensationResult oneToOneResult = calculator.calculateLesson(oneToOne(LessonOutcome.COMPLETED, 60), rule, 0);
+        LessonCompensationResult groupResult = calculator.calculateLesson(groupLesson(LessonOutcome.COMPLETED, 90, 3), rule, 0);
+        BaseSalaryCandidate base = calculator.calculateBaseSalaryCandidate(rule, 150);
+
+        assertThat(oneToOneResult.countedMinutes()).isEqualTo(60);
+        assertThat(oneToOneResult.performancePayFen()).isZero();
+        assertThat(oneToOneResult.compensationBlocked()).isFalse();
+        assertThat(groupResult.countedMinutes()).isEqualTo(90);
+        assertThat(groupResult.performancePayFen()).isZero();
+        assertThat(groupResult.compensationBlocked()).isFalse();
+        assertThat(base.amountFen()).isZero();
+        assertThat(base.requiresManualConfirmation()).isFalse();
+    }
+
     private CompensationRule rule(
             int obligationMinutes,
             ThresholdStrategy thresholdStrategy,

@@ -65,6 +65,7 @@ const userMessages: Record<string, string> = {
   AGENT_CANDIDATE_NOT_FOUND: '这项待确认操作已找不到，请重新准备。',
   AGENT_CANDIDATE_NOT_EXECUTABLE: '这项操作已过期或状态已变化，请重新准备。',
   AGENT_REQUEST_TIMEOUT: '这次思考等待时间较长，为避免久等已自动停下；课表与课酬记录未受影响。',
+  AGENT_CONTEXT_EXCEEDED: '本次查询涉及的对话与课表信息较多，建议点右上角「+ 新对话」或缩小时间范围后再试。',
   AGENT_CLARIFICATION_LIMIT: '这项需求已补充多次，请拆成较小的安排后重新发送。',
   AGENT_BUDGET_EXCEEDED: '这句话包含的安排步骤较多，建议拆成一两句更具体的指令再试。',
   AGENT_DAILY_LIMIT_REACHED: '今日公开演示体验额度已用完，可明天再试，或在「我的 → 自定义模型 API」填入个人密钥继续使用。',
@@ -122,6 +123,12 @@ export function describeAgentInterruption(
         title: '当前提问较密集，稍缓片刻',
         detail: '小序正在收尾上一笔课务或通道暂时繁忙，等几秒钟点下方「重新生成」即可。',
         tone: 'paused',
+      }
+    case 'AGENT_CONTEXT_EXCEEDED':
+      return {
+        title: '本次涉及的信息较多',
+        detail: '当前对话叠加的课表数据已超出单轮上限，点右上角「+ 新对话」或缩小查询日期范围就能顺畅继续。',
+        tone: 'warn',
       }
     case 'AGENT_BUDGET_EXCEEDED':
     case 'AGENT_CLARIFICATION_LIMIT':

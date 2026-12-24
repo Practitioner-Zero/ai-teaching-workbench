@@ -72,3 +72,19 @@ test('reranker deadline and cancellation also cover reading the response body', 
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
 });
+
+test('reranker forwards optional Bearer API key when configured', async () => {
+  const cloudConfig = readRerankConfig({
+    RERANK_URL: 'https://api.siliconflow.cn/v1/rerank',
+    RERANK_MODEL: 'BAAI/bge-reranker-v2-m3',
+    RERANK_API_KEY: 'sk-rerank-key',
+    RERANK_TIMEOUT_MS: '5000',
+  });
+  assert.ok(cloudConfig);
+  assert.equal(cloudConfig.apiKey, 'sk-rerank-key');
+  const rerank = createHttpReranker(cloudConfig, async (_url, init) => {
+    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer sk-rerank-key');
+    return response([{ index: 1, relevance_score: 0.8 }, { index: 0, relevance_score: 0.2 }]);
+  });
+  assert.deepEqual(await rerank('课酬', candidates), ['pay', 'leave']);
+});

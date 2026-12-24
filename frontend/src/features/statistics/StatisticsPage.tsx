@@ -46,6 +46,17 @@ const calculationStatusLabel = {
   NOT_APPLICABLE: '无绩效课酬',
 } as const
 
+interface StatisticsSavedView {
+  period: StatisticsPeriod
+  selectedDate: string
+  studentId: string
+  subjectId: string
+  lessonType: string
+  headcount: string
+}
+
+const statisticsSavedViewByWorkspace = new Map<string, StatisticsSavedView>()
+
 export function StatisticsPage() {
   const { workspaceId } = useWorkspace()
   if (!workspaceId) return <WorkspaceRequired />
@@ -55,12 +66,16 @@ export function StatisticsPage() {
 function StatisticsContent({ workspaceId }: { workspaceId: string }) {
   const [searchParams] = useSearchParams()
   const linkedMonth = searchParams.get('month')
-  const [period, setPeriod] = useState<StatisticsPeriod>('month')
-  const [selectedDate, setSelectedDate] = useState(() => linkedMonth && isCalendarMonth(linkedMonth) ? `${linkedMonth}-01` : new Date().toISOString().slice(0, 10))
-  const [studentId, setStudentId] = useState('')
-  const [subjectId, setSubjectId] = useState('')
-  const [lessonType, setLessonType] = useState('')
-  const [headcount, setHeadcount] = useState('')
+  const saved = statisticsSavedViewByWorkspace.get(workspaceId)
+  const [period, setPeriod] = useState<StatisticsPeriod>(() => saved?.period ?? 'month')
+  const [selectedDate, setSelectedDate] = useState(() => linkedMonth && isCalendarMonth(linkedMonth) ? `${linkedMonth}-01` : (saved?.selectedDate ?? new Date().toISOString().slice(0, 10)))
+  const [studentId, setStudentId] = useState(() => saved?.studentId ?? '')
+  const [subjectId, setSubjectId] = useState(() => saved?.subjectId ?? '')
+  const [lessonType, setLessonType] = useState(() => saved?.lessonType ?? '')
+  const [headcount, setHeadcount] = useState(() => saved?.headcount ?? '')
+  useEffect(() => {
+    statisticsSavedViewByWorkspace.set(workspaceId, { period, selectedDate, studentId, subjectId, lessonType, headcount })
+  }, [workspaceId, period, selectedDate, studentId, subjectId, lessonType, headcount])
   useEffect(() => {
     if (linkedMonth && isCalendarMonth(linkedMonth)) {
       setSelectedDate(`${linkedMonth}-01`)
@@ -237,9 +252,11 @@ function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPe
   const { summary, details } = data
   const scheduled = lessons.filter((item) => item.status === 'SCHEDULED').length
   const cancelled = lessons.filter((item) => item.status === 'CANCELLED').length
-  const obligationPercent = summary.obligationTargetMinutes > 0
+  const hasObligation = summary.obligationTargetMinutes > 0
+  const hasBaseSalary = (summary.baseSalaryCandidateFen ?? 0) > 0 || (summary.confirmedBaseSalaryFen ?? 0) > 0
+  const obligationPercent = hasObligation
     ? Math.min(100, Math.round(summary.obligationMinutes / summary.obligationTargetMinutes * 100))
-    : 0
+    : 100
   const groupedDetails = groupDetailsByDate(details, timezone)
 
   return (
@@ -247,33 +264,39 @@ function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPe
       <section className="salary-summary">
         <div className="salary-hero-kicker">
           <span>MONTHLY / LEDGER</span>
-          <span className={`glass-status-pill ${summary.baseSalaryStatus === 'CONFIRMED' ? 'is-confirmed' : 'is-pending'}`}>
-            {salaryStatusLabel[summary.baseSalaryStatus]}
-          </span>
+          {hasBaseSalary ? (
+            <span className={`glass-status-pill ${summary.baseSalaryStatus === 'CONFIRMED' ? 'is-confirmed' : 'is-pending'}`}>
+              {salaryStatusLabel[summary.baseSalaryStatus]}
+            </span>
+          ) : (
+            <span className="glass-status-pill is-confirmed">按课时计费</span>
+          )}
         </div>
         <div className="salary-hero-main">
           <div>
-            <p className="salary-hero-label">预计本月合计</p>
+            <p className="salary-hero-label">{hasBaseSalary ? '预计本月合计' : '本月预计课时费'}</p>
             <strong className={`salary-hero-total${summary.estimatedTotalFen == null ? ' is-text' : ''}`}>{formatCurrencyFen(summary.estimatedTotalFen)}</strong>
-            {summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && (
+            {hasBaseSalary && summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && (
               <button className="primary-button compact salary-confirm-inline" type="button" onClick={onConfirmBaseSalary}>确认底薪</button>
             )}
           </div>
           <CrystalPrism3D progress={obligationPercent} size={96} />
         </div>
-        <div className="salary-obligation-box">
-          <div className="summary-head">
-            <b>本月义务课时</b>
-            <span><strong>{formatCompactMinutes(summary.obligationMinutes)}</strong> / {formatCompactMinutes(summary.obligationTargetMinutes)} · 剩余 {formatCompactMinutes(summary.remainingObligationMinutes)}</span>
+        {hasObligation && (
+          <div className="salary-obligation-box">
+            <div className="summary-head">
+              <b>本月义务课时</b>
+              <span><strong>{formatCompactMinutes(summary.obligationMinutes)}</strong> / {formatCompactMinutes(summary.obligationTargetMinutes)} · 剩余 {formatCompactMinutes(summary.remainingObligationMinutes)}</span>
+            </div>
+            <div className="progress-track light" aria-label={`义务课时完成 ${obligationPercent}%`}>
+              <i style={{ width: `${obligationPercent}%` }} />
+            </div>
           </div>
-          <div className="progress-track light" aria-label={`义务课时完成 ${obligationPercent}%`}>
-            <i style={{ width: `${obligationPercent}%` }} />
-          </div>
-        </div>
+        )}
         <div className="summary-metrics">
-          <span>底薪候选<b>{formatCurrencyFen(summary.baseSalaryCandidateFen)}</b></span>
-          <span>绩效课时<b>{formatCompactMinutes(summary.performanceMinutes)}</b></span>
-          <span>绩效课酬<b>{formatCurrencyFen(summary.performancePayFen)}</b></span>
+          {hasBaseSalary && <span>底薪候选<b>{formatCurrencyFen(summary.baseSalaryCandidateFen)}</b></span>}
+          <span>{hasObligation ? '绩效课时' : '有效课时'}<b>{formatCompactMinutes(hasObligation ? summary.performanceMinutes : summary.confirmedEffectiveMinutes)}</b></span>
+          <span>{hasObligation ? '绩效课酬' : '本月课时费'}<b>{formatCurrencyFen(summary.performancePayFen)}</b></span>
         </div>
       </section>
 
@@ -325,7 +348,7 @@ function SalaryLedger({ data, lessons, timezone, onConfirmBaseSalary, onAdjustPe
       <section className="statistics-explainer">
         <div className="explainer-heading">
           <h2>月度核对</h2>
-          {summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && <button className="primary-button compact" type="button" onClick={onConfirmBaseSalary}>确认本月底薪</button>}
+          {hasBaseSalary && summary.baseSalaryStatus === 'PENDING_CONFIRMATION' && <button className="primary-button compact" type="button" onClick={onConfirmBaseSalary}>确认本月底薪</button>}
         </div>
         <dl>
           <div><dt>底薪状态</dt><dd>{salaryStatusLabel[summary.baseSalaryStatus]}</dd></div>

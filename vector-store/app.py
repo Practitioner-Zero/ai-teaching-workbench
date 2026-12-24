@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import re
@@ -47,6 +48,21 @@ def _parse_filter(expr: str) -> tuple[str | None, set[str] | None]:
     return workspace_id, allowed_ids
 
 
+ALLOW_DOCKER_NET = os.environ.get("VECTOR_ALLOW_DOCKER_NET", "0") == "1"
+
+
+def _is_allowed_peer(host: str) -> bool:
+    if host in ("127.0.0.1", "::1"):
+        return True
+    if not ALLOW_DOCKER_NET:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return False
+
+
 class LocalOnlyMiddleware:
     def __init__(self, app):
         self.app = app
@@ -54,7 +70,7 @@ class LocalOnlyMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             peer = scope.get("client")
-            if not peer or peer[0] not in ("127.0.0.1", "::1"):
+            if not peer or not _is_allowed_peer(peer[0]):
                 return await JSONResponse({"code": 403, "message": "LOCAL_ONLY"}, 403)(scope, receive, send)
         return await self.app(scope, receive, send)
 

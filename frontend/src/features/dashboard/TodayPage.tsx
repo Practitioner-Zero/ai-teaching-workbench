@@ -12,6 +12,7 @@ import { PhotoKnockoutHero } from '../../components/GlassArtwork'
 import { LessonCard } from '../../components/LessonCard'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
 import { addDays, dateKeyFromInstant, dateKeyInTimeZone, dateSpanToInstants, dayNumber, formatCompactMinutes, formatCurrencyFen, formatDateHeading, formatTimeRange } from '../../lib/format'
+import { detectPayMode } from '../../lib/compensationMode'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 import { ConfirmLessonSheet } from '../lessons/ConfirmLessonSheet'
 import { LessonDetailSheet } from '../lessons/LessonDetailSheet'
@@ -77,7 +78,12 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
   const overdueLessons = followUpLessons.filter((lesson) => getLessonStage(lesson, now) === 'awaitingRecord').sort((left, right) => left.plannedStartAt.localeCompare(right.plannedStartAt))
   const upcomingLessons = followUpLessons.filter((lesson) => new Date(lesson.plannedStartAt).getTime() > now).sort((left, right) => left.plannedStartAt.localeCompare(right.plannedStartAt))
   const nextLesson = upcomingLessons[0]
-  const obligationPercent = month.obligationTargetMinutes > 0 ? Math.min(100, Math.round(month.obligationMinutes / month.obligationTargetMinutes * 100)) : 0
+  const payMode = detectPayMode(bootstrapQuery.data.compensationRule)
+  const hasObligation = month.obligationTargetMinutes > 0
+  const hasBaseSalary = (bootstrapQuery.data.compensationRule?.monthlyBaseSalaryFen ?? 0) > 0
+  const isHoursOnly = payMode === 'HOURS_ONLY'
+  const totalConfirmedMinutes = month.obligationMinutes + month.performanceMinutes
+  const obligationPercent = hasObligation ? Math.min(100, Math.round(month.obligationMinutes / month.obligationTargetMinutes * 100)) : 0
   const createdLessonDate = createdLesson ? dateKeyFromInstant(createdLesson.plannedStartAt, dashboard.timezone) : undefined
 
   function openCreateLesson(targetDate: string, templateLesson?: LessonView) {
@@ -99,13 +105,15 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
 
   const weekdayCodes = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const
   const weekdayCode = weekdayCodes[new Date(`${date}T12:00:00Z`).getUTCDay()]
+  const currentHour = new Date(now).getHours()
+  const timeGreeting = currentHour < 12 ? '早安，开启今天的教学' : currentHour < 18 ? '下午好，教学节奏稳步推进' : '晚上好，今天辛苦了'
 
   return (
     <>
       <header className="today-hero-card">
         <div className="today-hero-kicker">
-          <span>TODAY / SCHEDULE</span>
-          <span>01 / 03</span>
+          <span>{timeGreeting}</span>
+          <span>TODAY</span>
         </div>
         <div className="today-hero-stage">
           <div className="today-hero-knockout-wrap">
@@ -254,15 +262,34 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
               <span className="glass-circle-icon" aria-hidden="true">
                 <Clock3 size={17} strokeWidth={1.9} />
               </span>
-              <strong>{formatCompactMinutes(month.obligationMinutes)}<small>/{formatCompactMinutes(month.obligationTargetMinutes)}</small></strong>
+              {hasObligation ? (
+                <strong>{formatCompactMinutes(month.obligationMinutes)}<small>/{formatCompactMinutes(month.obligationTargetMinutes)}</small></strong>
+              ) : (
+                <strong>{formatCompactMinutes(totalConfirmedMinutes)}</strong>
+              )}
             </div>
-            <p>本月义务课时 · 剩余 {formatCompactMinutes(month.remainingObligationMinutes)}</p>
-            <div className="progress-track" role="progressbar" aria-valuenow={obligationPercent} aria-label="本月义务课时进度"><i style={{ width: `${obligationPercent}%` }} /></div>
+            {hasObligation ? (
+              <>
+                <p>本月义务课时 · 剩余 {formatCompactMinutes(month.remainingObligationMinutes)}</p>
+                <div className="progress-track" role="progressbar" aria-valuenow={obligationPercent} aria-label="本月义务课时进度"><i style={{ width: `${obligationPercent}%` }} /></div>
+              </>
+            ) : (
+              <p>本月已确认有效课时（无义务课时门槛）</p>
+            )}
           </motion.div>
           <Link className="today-salary-pill" to="/statistics">
             <span>
-              <b>{month.baseSalaryStatus === 'CONFIRMED' ? '本月底薪已确认' : '本月底薪待确认'}</b>
-              <small>绩效 {formatCompactMinutes(month.performanceMinutes)}</small>
+              {hasBaseSalary ? (
+                <>
+                  <b>{month.baseSalaryStatus === 'CONFIRMED' ? '本月底薪已确认' : '本月底薪待确认'}</b>
+                  <small>{hasObligation ? `绩效 ${formatCompactMinutes(month.performanceMinutes)}` : `已确认 ${formatCompactMinutes(totalConfirmedMinutes)}`}</small>
+                </>
+              ) : (
+                <>
+                  <b>查看本月课时台账</b>
+                  <small>{isHoursOnly ? '仅统计课时，不计金额' : '按每节确认课时实时汇总'}</small>
+                </>
+              )}
             </span>
             <ArrowUpRight size={16} aria-hidden="true" />
           </Link>
@@ -270,14 +297,14 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
 
         <div className="today-pay">
           <div className="bento-card-top">
-            <span>绩效课酬</span>
+            <span>{isHoursOnly ? '本月授课' : hasObligation ? '绩效课酬' : '本月课时费'}</span>
             <Link className="glass-inline-link" to="/statistics">台账<ArrowUpRight size={14} aria-hidden="true" /></Link>
           </div>
-          <strong>{formatCurrencyFen(month.performancePayFen)}</strong>
+          <strong>{isHoursOnly ? formatCompactMinutes(totalConfirmedMinutes) : formatCurrencyFen(month.performancePayFen)}</strong>
           <div className="today-mini-stats" aria-label="今日统计">
             <div><span>今日计划</span><b>{dashboard.todaySummary.plannedLessonCount} 节</b></div>
             <div><span>实际授课</span><b>{formatCompactMinutes(dashboard.todaySummary.actualTeachingMinutes)}</b></div>
-            <div><span>今日绩效</span><b>{formatCurrencyFen(dashboard.todaySummary.performancePayFen)}</b></div>
+            <div><span>{isHoursOnly ? '本月计课' : hasObligation ? '今日绩效' : '今日课时费'}</span><b>{isHoursOnly ? `${lessons.length} 节` : formatCurrencyFen(dashboard.todaySummary.performancePayFen)}</b></div>
           </div>
         </div>
       </section>

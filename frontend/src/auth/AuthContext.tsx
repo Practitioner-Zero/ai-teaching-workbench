@@ -149,11 +149,11 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
           timezone: 'Asia/Shanghai',
           weekStartsOn: 1,
           students: [
-            { displayName: '张小明', disambiguationNote: '高二数学' },
-            { displayName: '李思思', disambiguationNote: '初三英语' },
-            { displayName: '陈浩然', disambiguationNote: '高一物理' },
+            { displayName: '张小明', disambiguationNote: '钢琴进阶' },
+            { displayName: '李思思', disambiguationNote: '雅思口语' },
+            { displayName: '陈浩然', disambiguationNote: '体能私教' },
           ],
-          subjects: [{ name: '高中数学' }, { name: '初中物理' }],
+          subjects: [{ name: '钢琴指导' }, { name: '口语训练' }],
           compensationRule: {
             effectiveFrom: monthStart,
             monthlyBaseSalaryFen: 400000,
@@ -191,11 +191,11 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
       <section className="auth-card">
         <header className="auth-brand">
           <BrandMark />
-          <span className="auth-brand-name">课间</span>
+          <span className="auth-brand-name">课序</span>
         </header>
         <AuthShowcaseArt />
         <div className="auth-intro">
-          <h1>{isLogin ? '欢迎回来' : '开启课间'}</h1>
+          <h1>{isLogin ? '欢迎回来' : '开启课序'}</h1>
           <p>{isLogin ? '排课、记课时、算课酬，顺手理清每一天。' : '三步建好专属课表与课酬账本，课后不再手算。'}</p>
         </div>
         <form ref={form} onSubmit={submit} noValidate>
@@ -283,7 +283,7 @@ function LoginPage({ theme, onLogin, onRegister, error }: { theme: import('../th
             </>
           )}
           {(message || error !== undefined) && <div className="inline-error" role="alert">{message || authErrorMessage(error)}</div>}
-          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在打开…' : isLogin ? '进入课间' : '建好账号，马上开始'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
+          <Button type="submit" className="primary-button auth-submit" disabled={busy}>{busy ? '正在打开…' : isLogin ? '进入课序' : '建好账号，马上开始'}<span aria-hidden="true"><ArrowRight size={16} strokeWidth={2.3} /></span></Button>
         </form>
         <button type="button" className="secondary-button auth-demo-entry" disabled={busy} onClick={() => void handleDemoEntry()}>
           <Sparkles size={15} aria-hidden="true" />

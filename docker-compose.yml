@@ -2,6 +2,8 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: ${DB_NAME:-teaching_workbench}
       POSTGRES_USER: ${DB_USERNAME:-teaching_workbench}
@@ -29,6 +31,7 @@ services:
     restart: unless-stopped
     environment:
       VECTOR_STORE_DIR: /data
+      VECTOR_ALLOW_DOCKER_NET: "1"
     volumes:
       - vector_data:/data
     healthcheck:
@@ -85,6 +88,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms256m -Xmx768m}
       SERVER_PORT: 18080
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-teaching_workbench}
       DB_USERNAME: ${DB_USERNAME:-teaching_workbench}
@@ -109,7 +113,8 @@ services:
 
   agent-runtime:
     build:
-      context: ./agent-runtime
+      context: .
+      dockerfile: agent-runtime/Dockerfile
     restart: unless-stopped
     depends_on:
       - backend
@@ -133,25 +138,52 @@ services:
       OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3-cpu:latest}
       OLLAMA_EMBEDDING_DIMENSIONS: ${OLLAMA_EMBEDDING_DIMENSIONS:-1024}
       OLLAMA_EMBEDDING_TIMEOUT_MS: ${OLLAMA_EMBEDDING_TIMEOUT_MS:-120000}
+      OPENAI_EMBEDDING_BASE_URL: ${OPENAI_EMBEDDING_BASE_URL:-}
+      OPENAI_EMBEDDING_API_KEY: ${OPENAI_EMBEDDING_API_KEY:-}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-BAAI/bge-m3}
+      OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-1024}
+      OPENAI_EMBEDDING_TIMEOUT_MS: ${OPENAI_EMBEDDING_TIMEOUT_MS:-30000}
       KNOWLEDGE_RETRIEVAL_PROVIDER: ${KNOWLEDGE_RETRIEVAL_PROVIDER:-milvus}
-      MILVUS_BASE_URL: http://vector-store:19530
+      MILVUS_BASE_URL: ${MILVUS_BASE_URL:-http://vector-store:19530}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
       MILVUS_TIMEOUT_MS: ${MILVUS_TIMEOUT_MS:-8000}
       KNOWLEDGE_MIN_SCORE: ${KNOWLEDGE_MIN_SCORE:-0.35}
       LLAMA_RETRIEVAL_URL: http://llama-bm25:18084
       DOC_PARSER_URL: http://doc-parser:18083
       RERANK_URL: ${RERANK_URL:-}
+      RERANK_API_KEY: ${RERANK_API_KEY:-}
       RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
       RERANK_TIMEOUT_MS: ${RERANK_TIMEOUT_MS:-20000}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-kexu-agent}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
 
   frontend:
     build:
-      context: ./frontend
+      context: .
+      dockerfile: frontend/Dockerfile
     restart: unless-stopped
     depends_on:
       - backend
       - agent-runtime
+    volumes:
+      - ./downloads:/usr/share/nginx/html/downloads:ro
+      - ./landing:/usr/share/nginx/html/landing:ro
     ports:
       - "${FRONTEND_PORT:-4173}:80"
+
+  dozzle:
+    image: amir20/dozzle:latest
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      DOZZLE_NO_ANALYTICS: "true"
 
 volumes:
   pg_data:

@@ -1,17 +1,18 @@
 import { z } from 'zod';
 
-type RerankConfig = { url: string; model: string; timeoutMs: number };
+type RerankConfig = { url: string; model: string; timeoutMs: number; apiKey?: string };
 const failure = () => Object.assign(new Error('Rule reranking unavailable'), { code: 'KNOWLEDGE_RERANK_UNAVAILABLE' });
 
 export function readRerankConfig(env: Record<string, string | undefined>): RerankConfig | undefined {
-  const values = [env.RERANK_URL, env.RERANK_MODEL, env.RERANK_TIMEOUT_MS];
-  if (values.every(value => value === undefined)) return undefined;
+  const values = [env.RERANK_URL, env.RERANK_MODEL, env.RERANK_TIMEOUT_MS, env.RERANK_API_KEY];
+  if (values.every(value => value === undefined || value === '')) return undefined;
   const model = z.string().trim().min(1).max(200).parse(env.RERANK_MODEL);
   const url = new URL(z.string().min(1).parse(env.RERANK_URL));
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search) throw failure();
-  const timeoutMs = env.RERANK_TIMEOUT_MS === undefined ? 5000 : Number(env.RERANK_TIMEOUT_MS);
+  const timeoutMs = env.RERANK_TIMEOUT_MS === undefined || env.RERANK_TIMEOUT_MS === '' ? 5000 : Number(env.RERANK_TIMEOUT_MS);
   z.number().int().min(100).max(20000).parse(timeoutMs);
-  return { url: url.toString(), model, timeoutMs };
+  const apiKey = env.RERANK_API_KEY?.trim() || undefined;
+  return apiKey ? { url: url.toString(), model, timeoutMs, apiKey } : { url: url.toString(), model, timeoutMs };
 }
 
 /** OpenAI-style /rerank endpoint; deployment and model identity are explicit. */
@@ -28,8 +29,10 @@ export function createHttpReranker(config: RerankConfig, request: typeof fetch =
       bounded.throwIfAborted();
       if (!candidates.length) return [];
       if (candidates.length > 20 || new Set(candidates.map(item => item.id)).size !== candidates.length) throw failure();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
       const response = await request(config.url, { method: 'POST', redirect: 'error', signal: bounded,
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ model: config.model, query, documents: candidates.map(item => item.title + '\n' + item.content), top_n: candidates.length }),
       });
       reader = response.body?.getReader();

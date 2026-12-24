@@ -132,7 +132,7 @@ export function createTeachingGraph(
             if (!selected) throw Object.assign(new Error('Unknown capability'), { status: 400 });
             const resolveCalls = last.tool_calls?.filter(item => item.name === resolveStudentTool) ?? [];
             const hasConflictingWithResolve = resolveCalls.length > 0 && (
-              resolveCalls.length > 1 || last.tool_calls!.some(item => item.name !== resolveStudentTool && item.name !== 'get_workspace_catalog')
+              resolveCalls.length > 1 || last.tool_calls!.some(item => item.name !== resolveStudentTool && item.name !== 'get_workspace_catalog' && item.name !== 'get_scheduled_lessons')
             );
             if (hasConflictingWithResolve)
               throw Object.assign(new Error('Resolve one student before further tools'), { status: 422 });
@@ -157,7 +157,8 @@ export function createTeachingGraph(
         }
         messages.push(new ToolMessage({ content: receipt.content, tool_call_id: call.id, name: call.name, status: receipt.failed ? 'error' : 'success' }));
       }
-      if (needsStudentChoice(messages)) {
+      const alsoCheckedSchedule = messages.some(message => message.name === 'get_scheduled_lessons');
+      if (needsStudentChoice(messages) && !alsoCheckedSchedule) {
         const output = [...messages, new AIMessage('请先选定这节课的学生，选好后我会继续原来的安排。')];
         await save({ ...state, messages: [...state.messages, ...output], calls, receipts }, 'done');
         return { messages: output, calls, receipts };

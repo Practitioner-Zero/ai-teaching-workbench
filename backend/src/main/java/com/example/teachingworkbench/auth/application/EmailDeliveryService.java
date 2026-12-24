@@ -43,7 +43,7 @@ public class EmailDeliveryService {
             .build();
 
     public EmailDeliveryService(String resendApiKey, String fromAddress, boolean exposeDevCode) {
-        this("", 465, "", "", true, resendApiKey, fromAddress, "课间 KEJIAN", exposeDevCode);
+        this("", 465, "", "", true, resendApiKey, fromAddress, "课序 KEXU", exposeDevCode);
     }
 
     @Autowired
@@ -55,7 +55,7 @@ public class EmailDeliveryService {
             @Value("${app.mail.smtp.ssl:true}") boolean smtpSsl,
             @Value("${app.mail.resend-api-key:}") String resendApiKey,
             @Value("${app.mail.from:}") String fromAddress,
-            @Value("${app.mail.from-name:课间 KEJIAN}") String fromName,
+            @Value("${app.mail.from-name:课序 KEXU}") String fromName,
             @Value("${app.mail.expose-dev-code:true}") boolean exposeDevCode) {
         this.smtpHost = trim(smtpHost);
         this.smtpPort = smtpPort > 0 ? smtpPort : 465;
@@ -65,7 +65,7 @@ public class EmailDeliveryService {
         this.resendApiKey = trim(resendApiKey);
         String resolvedFrom = trim(fromAddress);
         this.fromAddress = !resolvedFrom.isEmpty() ? resolvedFrom : (!this.smtpUsername.isEmpty() ? this.smtpUsername : "onboarding@resend.dev");
-        this.fromName = trim(fromName).isEmpty() ? "课间 KEJIAN" : trim(fromName);
+        this.fromName = trim(fromName).isEmpty() ? "课序 KEXU" : trim(fromName);
         this.exposeDevCode = exposeDevCode;
     }
 
@@ -82,7 +82,7 @@ public class EmailDeliveryService {
     }
 
     public void sendVerificationCode(String toEmail, String code, String purposeLabel, int ttlMinutes) {
-        String subject = "【课间 KEJIAN】" + purposeLabel + "验证码：" + code;
+        String subject = "【课序 KEXU】" + purposeLabel + "验证码：" + code;
         String html = buildHtml(code, purposeLabel, ttlMinutes);
         if (isSmtpConfigured()) {
             sendViaSmtp(toEmail, subject, html);
@@ -160,7 +160,7 @@ public class EmailDeliveryService {
 
     private static String buildHtml(String code, String purposeLabel, int ttlMinutes) {
         return "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.7;color:#1e293b;max-width:480px;margin:0 auto;padding:20px\">"
-                + "<h2 style=\"margin:0 0 12px;color:#0f172a\">课间 KEJIAN · 邮箱验证</h2>"
+                + "<h2 style=\"margin:0 0 12px;color:#0f172a\">课序 KEXU · 邮箱验证</h2>"
                 + "<p>你正在进行<strong>" + purposeLabel + "</strong>，本次验证码为：</p>"
                 + "<p style=\"font-size:30px;font-weight:700;letter-spacing:8px;margin:18px 0;color:#0f172a;background:#f1f5f9;padding:14px 18px;border-radius:12px;text-align:center\">" + code + "</p>"
                 + "<p style=\"color:#64748b;font-size:13px\">验证码 " + ttlMinutes + " 分钟内有效，请勿泄露给他人。如非本人操作请忽略本邮件。</p>"

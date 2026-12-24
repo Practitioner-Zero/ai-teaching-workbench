@@ -1,14 +1,51 @@
-import { Fragment, useState } from 'react'
-import { AlertCircle, Check, Repeat, Sparkles } from 'lucide-react'
-import type { AgentCandidate, AgentCatalogMutationCandidate, AgentConfirmationCandidate, AgentKnowledgeRuleCandidate, AgentLessonMutationCandidate, AgentRecurringScheduleCandidate } from '../../api/types'
+import { Fragment, useState, type ReactNode } from 'react'
+import { AlertCircle, ArrowUpRight, BookMarked, Check, Repeat, Sparkles } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import type { AgentCandidate, AgentCatalogMutationCandidate, AgentChatResponse, AgentConfirmationCandidate, AgentKnowledgeRuleCandidate, AgentLessonMutationCandidate, AgentRecurringScheduleCandidate } from '../../api/types'
 import { formatCompactMinutes, formatTimeRange } from '../../lib/format'
 import { currentDateTimeInTimeZone, isPastIso } from '../../lib/pastDate'
 
-export function formatAgentAnswer(answer: string) {
+type KnowledgeSourceRef = NonNullable<AgentChatResponse['knowledgeSources']>[number]
+
+function matchKnowledgeSource(rawTitle: string, sources?: KnowledgeSourceRef[]): KnowledgeSourceRef | undefined {
+  if (!sources?.length) return undefined
+  const normalized = rawTitle.trim()
+  if (!normalized) return undefined
+  const exact = sources.find((s) => s.title.trim() === normalized)
+  if (exact) return exact
+  return sources.find((s) => s.title.includes(normalized) || normalized.includes(s.title.trim()))
+}
+
+function renderWithCitations(text: string, sources: KnowledgeSourceRef[] | undefined, keyPrefix: string): ReactNode {
+  if (!sources?.length || !text.includes('《')) return text
+  const parts = text.split(/((?:规则)?《[^》\n]{1,120}》)/g)
+  if (parts.length === 1) return text
+  return parts.map((segment, idx) => {
+    const match = /^(?:规则)?《([^》\n]{1,120})》$/.exec(segment)
+    if (!match) return <Fragment key={`${keyPrefix}-${idx}`}>{segment}</Fragment>
+    const matched = matchKnowledgeSource(match[1], sources)
+    if (!matched) return <Fragment key={`${keyPrefix}-${idx}`}>{segment}</Fragment>
+    return (
+      <Link
+        key={`${keyPrefix}-${idx}`}
+        className="agent-rule-citation-link"
+        to={`/settings/knowledge-rules?ruleId=${encodeURIComponent(matched.ruleId)}`}
+        title={`点击跳转到教学知识库查看：${matched.title}`}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <BookMarked size={11.5} aria-hidden="true" />
+        <span>{segment}</span>
+        <ArrowUpRight size={11} aria-hidden="true" />
+      </Link>
+    )
+  })
+}
+
+export function formatAgentAnswer(answer: string, knowledgeSources?: KnowledgeSourceRef[]) {
   const inline = (line: string) => line.split(/(\*\*[^*]+\*\*)/g).map((part, partIndex) =>
       part.startsWith('**') && part.endsWith('**')
-        ? <strong key={partIndex}>{part.slice(2, -2)}</strong>
-        : <Fragment key={partIndex}>{part}</Fragment>,
+        ? <strong key={partIndex}>{renderWithCitations(part.slice(2, -2), knowledgeSources, `b${partIndex}`)}</strong>
+        : <Fragment key={partIndex}>{renderWithCitations(part, knowledgeSources, `t${partIndex}`)}</Fragment>,
     )
   const lines = answer.split('\n')
   const blocks = []

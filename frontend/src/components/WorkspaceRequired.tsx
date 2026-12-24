@@ -14,6 +14,7 @@ import type {
 } from '../api/types'
 import { Field, TextArea, TextInput } from './FormControls'
 import { newIdempotencyKey } from '../lib/format'
+import { PAY_MODE_OPTIONS, type PayMode } from '../lib/compensationMode'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import { useAuth } from '../auth/AuthContext'
 
@@ -80,7 +81,7 @@ function defaultForm(): BootstrapForm {
     thresholdStrategy: 'SPLIT_BY_MINUTE',
     headcountBasis: 'ACTUAL_ATTENDANCE',
     oneToOneHourlyRateYuan: '',
-    rateBands: [newRateBand('2', '3', ''), newRateBand('4', '6', '')],
+    rateBands: [newRateBand('2', '3', '0'), newRateBand('4', '6', '0')],
     outcomePolicies: (['CANCELLED', 'LEAVE', 'ABSENT', 'TRIAL', 'MAKEUP'] as ExceptionalOutcome[])
       .map((outcomeCode) => ({ outcomeCode, countsTowardObligation: false, eligibleForPerformance: false })),
   }
@@ -90,7 +91,52 @@ export function WorkspaceRequired() {
   const { setWorkspaceId } = useWorkspace()
   const { refreshMe } = useAuth()
   const [form, setForm] = useState<BootstrapForm>(defaultForm)
+  const [payMode, setPayMode] = useState<PayMode>('BASE_PLUS_OBLIGATION')
   const [errors, setErrors] = useState<Record<string, string>>({})
+
+  function applyPayMode(nextMode: PayMode) {
+    setPayMode(nextMode)
+    setErrors({})
+    setForm((current) => {
+      if (nextMode === 'BASE_PLUS_OBLIGATION') {
+        return {
+          ...current,
+          monthlyBaseSalaryYuan: current.monthlyBaseSalaryYuan === '0' ? '' : current.monthlyBaseSalaryYuan,
+          monthlyObligationHours: current.monthlyObligationHours === '0' ? '' : current.monthlyObligationHours,
+          oneToOneHourlyRateYuan: current.oneToOneHourlyRateYuan === '0' ? '' : current.oneToOneHourlyRateYuan,
+          rateBands: current.rateBands.map((b) => ({ ...b, hourlyRateYuan: b.hourlyRateYuan === '0' ? '' : b.hourlyRateYuan })),
+        }
+      }
+      if (nextMode === 'BASE_PLUS_HOURLY') {
+        return {
+          ...current,
+          monthlyBaseSalaryYuan: current.monthlyBaseSalaryYuan === '0' ? '' : current.monthlyBaseSalaryYuan,
+          monthlyObligationHours: '0',
+          bottomSalaryStrategy: 'FULL',
+          oneToOneHourlyRateYuan: current.oneToOneHourlyRateYuan === '0' ? '' : current.oneToOneHourlyRateYuan,
+          rateBands: current.rateBands.map((b) => ({ ...b, hourlyRateYuan: b.hourlyRateYuan === '0' ? '' : b.hourlyRateYuan })),
+        }
+      }
+      if (nextMode === 'HOURLY_ONLY') {
+        return {
+          ...current,
+          monthlyBaseSalaryYuan: '0',
+          monthlyObligationHours: '0',
+          bottomSalaryStrategy: 'FULL',
+          oneToOneHourlyRateYuan: current.oneToOneHourlyRateYuan === '0' ? '' : current.oneToOneHourlyRateYuan,
+          rateBands: current.rateBands.map((b) => ({ ...b, hourlyRateYuan: b.hourlyRateYuan === '0' ? '' : b.hourlyRateYuan })),
+        }
+      }
+      return {
+        ...current,
+        monthlyBaseSalaryYuan: '0',
+        monthlyObligationHours: '0',
+        bottomSalaryStrategy: 'FULL',
+        oneToOneHourlyRateYuan: '0',
+        rateBands: current.rateBands.map((b) => ({ ...b, hourlyRateYuan: '0' })),
+      }
+    })
+  }
   const [submitError, setSubmitError] = useState<ReturnType<typeof getRequestError>>()
   const bootstrapKeyRef = useRef(newIdempotencyKey())
   const teacherExternalIdRef = useRef(newIdempotencyKey())
@@ -167,8 +213,8 @@ export function WorkspaceRequired() {
   return (
     <section className="workspace-entry">
       <div className="entry-intro">
-        <div className="entry-intro-kicker"><span>SETUP / KEJIAN</span><i>01 — 03</i></div>
-        <h1>欢迎来到课间</h1>
+        <div className="entry-intro-kicker"><span>SETUP / KEXU</span><i>01 — 03</i></div>
+        <h1>欢迎来到课序</h1>
         <p>可以先填好学生、科目与课酬规则；也可以先跳过直接逛逛，进去后再按引导一步步配齐。</p>
         <div className="entry-skip-banner">
           <div>
@@ -186,40 +232,69 @@ export function WorkspaceRequired() {
           <div className="setup-section">
             <div className="entry-section-heading"><span>01 / 03 · 教学对象</span><b>学生与科目</b><small>每行填写一项，后续排课直接选择。</small></div>
             <Field label="学生" error={errors.students} hint="支持多名学生，每行一名；可写成“姓名｜备注”。">
-              <TextArea value={form.students} placeholder={'林同学｜初二\n周同学｜高一'} onChange={(event) => { setForm((current) => ({ ...current, students: event.target.value })); setErrors((current) => ({ ...current, students: '' })) }} />
+              <TextArea value={form.students} placeholder={'林同学｜钢琴基础\n周同学｜口语进阶'} onChange={(event) => { setForm((current) => ({ ...current, students: event.target.value })); setErrors((current) => ({ ...current, students: '' })) }} />
             </Field>
             <Field label="科目" error={errors.subjects} hint="每行一个科目，名称不能重复。">
-              <TextArea value={form.subjects} placeholder={'数学\n物理'} onChange={(event) => { setForm((current) => ({ ...current, subjects: event.target.value })); setErrors((current) => ({ ...current, subjects: '' })) }} />
+              <TextArea value={form.subjects} placeholder={'钢琴指导\n口语训练'} onChange={(event) => { setForm((current) => ({ ...current, subjects: event.target.value })); setErrors((current) => ({ ...current, subjects: '' })) }} />
             </Field>
           </div>
 
           <div className="setup-section">
-            <div className="entry-section-heading"><span>02 / 03 · 固定薪资</span><b>底薪与义务课时</b><small>按自然月统计，金额填写人民币元。</small></div>
-            <div className="form-row">
-              <Field label="月度底薪（元）" error={errors.monthlyBaseSalaryYuan}>
-                <TextInput type="number" min="0" step="0.01" inputMode="decimal" value={form.monthlyBaseSalaryYuan} onChange={(event) => setForm((current) => ({ ...current, monthlyBaseSalaryYuan: event.target.value }))} />
-              </Field>
-              <Field label="义务课时（小时）" error={errors.monthlyObligationHours}>
-                <TextInput type="number" min="0" step="0.5" inputMode="decimal" value={form.monthlyObligationHours} onChange={(event) => setForm((current) => ({ ...current, monthlyObligationHours: event.target.value }))} />
-              </Field>
+            <div className="entry-section-heading"><span>02 / 03 · 计薪方式</span><b>选择适合你的计薪模式</b><small>支持学校/单位底薪+基础课时、底薪+按节提成、私教纯课时费或仅记课时，后续可随时切换。</small></div>
+            <div className="pay-mode-grid" role="radiogroup" aria-label="选择计薪模式">
+              {PAY_MODE_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={payMode === option.id}
+                  className={`pay-mode-card${payMode === option.id ? ' is-active' : ''}`}
+                  onClick={() => applyPayMode(option.id)}
+                >
+                  <div className="pay-mode-card-head">
+                    <b>{option.title}</b>
+                    <span>{option.badge}</span>
+                  </div>
+                  <small>{option.subtitle}</small>
+                </button>
+              ))}
             </div>
-            <Field label="义务课时未满时的底薪处理">
-              <ValueSelect value={form.bottomSalaryStrategy} onValueChange={(next) => setForm((current) => ({ ...current, bottomSalaryStrategy: next as BottomSalaryStrategy }))}>
-                <option value="FULL">保留全额底薪，月底人工确认</option>
-                <option value="PROPORTIONAL">按已完成比例计算</option>
-                <option value="DEDUCT_BY_SHORTFALL_HOUR">按缺口小时扣减</option>
-                <option value="MANUAL">完全人工确认</option>
-              </ValueSelect>
-            </Field>
-            {form.bottomSalaryStrategy === 'DEDUCT_BY_SHORTFALL_HOUR' && (
-              <Field label="每缺口小时扣减（元）" error={errors.shortfallDeductionPerHourYuan}>
-                <TextInput type="number" min="0.01" step="0.01" inputMode="decimal" value={form.shortfallDeductionPerHourYuan} onChange={(event) => setForm((current) => ({ ...current, shortfallDeductionPerHourYuan: event.target.value }))} />
-              </Field>
+            {(payMode === 'BASE_PLUS_OBLIGATION' || payMode === 'BASE_PLUS_HOURLY') && (
+              <>
+                <div className="form-row">
+                  <Field label="月度底薪（元）" error={errors.monthlyBaseSalaryYuan}>
+                    <TextInput type="number" min="0" step="0.01" inputMode="decimal" value={form.monthlyBaseSalaryYuan} onChange={(event) => setForm((current) => ({ ...current, monthlyBaseSalaryYuan: event.target.value }))} />
+                  </Field>
+                  {payMode === 'BASE_PLUS_OBLIGATION' && (
+                    <Field label="义务课时（小时）" error={errors.monthlyObligationHours}>
+                      <TextInput type="number" min="0" step="0.5" inputMode="decimal" value={form.monthlyObligationHours} onChange={(event) => setForm((current) => ({ ...current, monthlyObligationHours: event.target.value }))} />
+                    </Field>
+                  )}
+                </div>
+                {payMode === 'BASE_PLUS_OBLIGATION' && (
+                  <>
+                    <Field label="义务课时未满时的底薪处理">
+                      <ValueSelect value={form.bottomSalaryStrategy} onValueChange={(next) => setForm((current) => ({ ...current, bottomSalaryStrategy: next as BottomSalaryStrategy }))}>
+                        <option value="FULL">保留全额底薪，月底人工确认</option>
+                        <option value="PROPORTIONAL">按已完成比例计算</option>
+                        <option value="DEDUCT_BY_SHORTFALL_HOUR">按缺口小时扣减</option>
+                        <option value="MANUAL">完全人工确认</option>
+                      </ValueSelect>
+                    </Field>
+                    {form.bottomSalaryStrategy === 'DEDUCT_BY_SHORTFALL_HOUR' && (
+                      <Field label="每缺口小时扣减（元）" error={errors.shortfallDeductionPerHourYuan}>
+                        <TextInput type="number" min="0.01" step="0.01" inputMode="decimal" value={form.shortfallDeductionPerHourYuan} onChange={(event) => setForm((current) => ({ ...current, shortfallDeductionPerHourYuan: event.target.value }))} />
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
             )}
           </div>
 
+          {payMode !== 'HOURS_ONLY' && (
           <div className="setup-section">
-            <div className="entry-section-heading"><span>03 / 03 · 绩效课酬</span><b>一对一与班课费率</b><small>超出义务课时的部分按小时费率计算。</small></div>
+            <div className="entry-section-heading"><span>03 / 03 · 课时费标准</span><b>一对一与班课费率</b><small>{payMode === 'BASE_PLUS_OBLIGATION' ? '超出义务课时的部分按小时费率计算。' : '每节已确认课程均按对应小时费率直接计算课时费。'}</small></div>
             <Field label="一对一课酬（元 / 小时）" error={errors.oneToOneHourlyRateYuan}>
               <TextInput type="number" min="0" step="0.01" inputMode="decimal" value={form.oneToOneHourlyRateYuan} onChange={(event) => setForm((current) => ({ ...current, oneToOneHourlyRateYuan: event.target.value }))} />
             </Field>
@@ -240,6 +315,7 @@ export function WorkspaceRequired() {
               <button className="add-row-button" type="button" onClick={() => setForm((current) => ({ ...current, rateBands: [...current.rateBands, newRateBand()] }))}><Plus size={15} aria-hidden="true" />添加人数档位</button>
             </fieldset>
           </div>
+          )}
 
           <details className="advanced-rules">
             <summary><span><b>高级计课规则</b><small>已按首版建议预选，可随时调整</small></span><i>展开</i></summary>
@@ -280,7 +356,16 @@ export function WorkspaceRequired() {
               </div>
               <div className="form-row">
                 <Field label="时区">
-                  <TextInput value={form.timezone} onChange={(event) => setForm((current) => ({ ...current, timezone: event.target.value }))} />
+                  <ValueSelect value={form.timezone} onValueChange={(next) => setForm((current) => ({ ...current, timezone: next }))}>
+                    <option value="Asia/Shanghai">中国标准时间 (UTC+8)</option>
+                    <option value="Asia/Hong_Kong">中国香港 (UTC+8)</option>
+                    <option value="Asia/Taipei">中国台北 (UTC+8)</option>
+                    <option value="Asia/Singapore">新加坡 (UTC+8)</option>
+                    <option value="Asia/Tokyo">东京 (UTC+9)</option>
+                    <option value="Europe/London">伦敦 (UTC+0)</option>
+                    <option value="America/New_York">纽约 (UTC-5)</option>
+                    <option value="America/Los_Angeles">洛杉矶 (UTC-8)</option>
+                  </ValueSelect>
                 </Field>
                 <Field label="每周起始日">
                   <ValueSelect value={form.weekStartsOn} onValueChange={(next) => setForm((current) => ({ ...current, weekStartsOn: next }))}>

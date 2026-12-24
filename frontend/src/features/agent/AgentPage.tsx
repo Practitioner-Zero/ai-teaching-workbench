@@ -74,13 +74,12 @@ function ConversationWorkspace({ workspaceId }: { workspaceId: string }) {
     <header className="agent-chat-header">
       <div className="agent-chat-title">
         <h1>问问小序</h1>
-        <p>排课、记课与课酬，一句理清</p>
       </div>
       <nav className="agent-conversation-toolbar" aria-label="对话管理">
-        <button type="button" className="agent-chat-action" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}><Plus size={16} aria-hidden="true" /><span>新对话</span></button>
+        <button type="button" className="agent-chat-action" disabled={locked} onClick={() => select(newIdempotencyKey(), true)}><Plus size={14} aria-hidden="true" /><span>新对话</span></button>
         <Popover.Root open={showHistory} onOpenChange={(next) => { if (!locked) { setShowHistory(next); if (!next) { setConfirmDeleteId(null); setDeleteError('') } } }}>
           <Popover.Trigger asChild>
-            <button type="button" className="agent-chat-action" disabled={locked}><History size={16} aria-hidden="true" /><span>聊过</span></button>
+            <button type="button" className="agent-chat-action" disabled={locked}><History size={14} aria-hidden="true" /><span>聊过</span></button>
           </Popover.Trigger>
           <Popover.Content className="agent-history-popover" align="end" sideOffset={8} collisionPadding={12} aria-label="历史对话">
             <header className="agent-history-popover-heading">

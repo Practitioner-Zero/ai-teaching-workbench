@@ -409,7 +409,7 @@ function QuickCatalogEditor({ kind, name, grade, note, error, pending, onNameCha
     <Field label={kind === 'student' ? '学生姓名' : '科目名称'}>
       <TextInput aria-label={kind === 'student' ? '新学生姓名' : '新科目名称'} value={name} maxLength={100} placeholder={kind === 'student' ? '例如：王同学' : '例如：英语 / 数学'} onChange={(event) => onNameChange(event.target.value)} autoFocus />
     </Field>
-    {kind === 'student' && <Field label="年级（选填）" hint="班课会自动按同年级约束。"><ValueSelect value={grade} onValueChange={onGradeChange}><option value="">暂不设置年级</option>{GRADE_OPTIONS.map((option) => <option value={option} key={option}>{option}</option>)}</ValueSelect></Field>}
+    {kind === 'student' && <Field label="年级（选填）" hint="仅 K12 同年级分班时需要；艺术、编程等混龄班不填年级即可自由合班。"><ValueSelect value={grade} onValueChange={onGradeChange}><option value="">暂不设置年级</option>{GRADE_OPTIONS.map((option) => <option value={option} key={option}>{option}</option>)}</ValueSelect></Field>}
     {kind === 'student' && <Field label="备注（可选）" hint="用于区分同名学生，例如班级或习惯。"><TextInput aria-label="学生备注" value={note} maxLength={255} placeholder="例如：周末班" onChange={(event) => onNoteChange(event.target.value)} /></Field>}
     {error && <p className="form-submit-error" role="alert">{error}</p>}
     <button className="primary-button" type="button" disabled={pending} onClick={onSave}>{pending ? '正在添加…' : '添加并选中'}</button>

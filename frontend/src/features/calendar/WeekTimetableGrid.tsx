@@ -223,10 +223,11 @@ export function WeekTimetableGrid({
                             </>
                           ) : (
                             <>
-                              <small className="wt-time">{timeText}-{endText}</small>
+                              <small className="wt-time">{timeText}</small>
                               <strong className="wt-subject">{shortSubject(lesson.subject.name)}</strong>
                               {studentText && <span className="wt-student">{studentText}</span>}
-                              {isTall && <em className="wt-duration">{durationMin}分钟</em>}
+                              <small className="wt-end">-{endText}</small>
+                              {isTall && <em className="wt-duration">{durationMin}分</em>}
                             </>
                           )}
                           {isConfirmed && (

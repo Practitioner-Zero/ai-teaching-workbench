@@ -23,19 +23,19 @@ MAX_PDF_PAGES = 60
 MAX_VISION_IMAGES = 8
 MIN_VISION_IMAGE_W = 120
 MIN_VISION_IMAGE_H = 80
-MAX_VLM_EDGE = 1280
+MAX_VLM_EDGE = 960
 
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 VLM_MODEL = os.environ.get("VLM_MODEL", "qwen2.5vl:3b")
 ASR_MODEL = os.environ.get("ASR_MODEL", "base")
-ASR_INITIAL_PROMPT = "以下是教培老师的中文排课、改课、记课、课时与课酬指令，例如：明天晚上七点给小明排一节高中数学一对一。"
+ASR_INITIAL_PROMPT = "以下是教师与私教的中文排课、改课、记课、课时与课酬指令，例如：明天晚上七点给林同学排一节钢琴一对一。"
 _asr_lock = threading.Lock()
 _asr_model: Any = None
 
 SUPPORTED_FORMATS = ["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp", "bmp", "md", "markdown", "txt", "csv", "json"]
 
 VLM_PROMPT = (
-    "你是教培教师工作台的多模态文档理解助手。请仔细阅读这张图片（可能是教务文档、表格、流程图、柱状图/折线图或聊天截图）：\n"
+    "你是教学工作台的多模态文档理解助手。请仔细阅读这张图片（可能是教学文档、表格、流程图、柱状图/折线图或聊天截图）：\n"
     "1. 如果是表格或数据图表（柱状图/折线图/饼图等），请将核心数据还原为清晰的 Markdown 表格，并在下方用 1-2 句话概括趋势或结论；\n"
     "2. 如果是流程图或结构图，请按先后步骤与条件分支整理为结构化条目；\n"
     "3. 如果是文字通知或截图，请准确提炼全部关键规则、数字、日期与条件，绝不编造图中不存在的信息。\n"
@@ -98,7 +98,7 @@ def _run_vlm_on_pil(img: Image.Image) -> str:
     payload = {
         "model": VLM_MODEL,
         "stream": False,
-        "options": {"temperature": 0.1, "num_predict": 1024},
+        "options": {"temperature": 0.1, "num_predict": 512},
         "messages": [
             {
                 "role": "user",

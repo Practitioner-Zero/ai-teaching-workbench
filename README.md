@@ -1,4 +1,4 @@
-# 课间 KEJIAN · AI 教师工作台
+# 课序 KEXU · AI 教师工作台
 
 **简体中文** | [English](README.en.md) · **License: Apache-2.0**
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import {
   Check,
   CheckCircle2,
@@ -17,16 +18,27 @@ import {
 import { knowledgeRuleApi, knowledgeStudioApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
 import { queryKeys } from '../../api/queryKeys'
-import type { KnowledgeIndexItemStatus, KnowledgeRule, KnowledgeSearchTestResult } from '../../api/types'
+import type { KnowledgeIndexItemStatus, KnowledgeRule } from '../../api/types'
 import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStates'
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, TextArea, TextInput } from '../../components/FormControls'
 import { Header } from '../../components/Shell'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
-import { chunkDocumentText, type DraftKnowledgeChunk } from '../studio/documentChunker'
-
-type ModuleTab = 'library' | 'import' | 'search'
-type LibraryFilter = 'ALL' | 'ACTIVE' | 'INACTIVE' | 'AGENT'
+import {
+  batchImportKnowledgeInBackground,
+  parseKnowledgeFileInBackground,
+  searchKnowledgeInBackground,
+  setKnowledgeDocField,
+  setKnowledgeFilter,
+  setKnowledgeKeyword,
+  setKnowledgeSearchQuery,
+  setKnowledgeTab,
+  setKnowledgeVisionMode,
+  showKnowledgeToast,
+  syncKnowledgeInBackground,
+  updateKnowledgeDraftChunks,
+  useKnowledgeStudioState,
+} from './knowledgeStudioStore'
 
 const SAMPLE_QUERIES = [
   '学生临时请假怎么补课？',
@@ -37,26 +49,47 @@ const SAMPLE_QUERIES = [
 export function KnowledgeRulesPage() {
   const { workspaceId } = useWorkspace()
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkedRuleId = searchParams.get('ruleId')
+  const [highlightedRuleId, setHighlightedRuleId] = useState<string | null>(null)
+  const handledLinkedRuleRef = useRef<string | null>(null)
 
-  const [tab, setTab] = useState<ModuleTab>('library')
-  const [filter, setFilter] = useState<LibraryFilter>('ALL')
-  const [keyword, setKeyword] = useState('')
+  const studio = useKnowledgeStudioState(workspaceId)
+  const {
+    tab,
+    filter,
+    keyword,
+    docName,
+    rawDocText,
+    maxChunkChars,
+    overlapChars,
+    draftChunks,
+    visionMode,
+    parsingFile,
+    parsingFileName,
+    parsingStartedAt,
+    importing,
+    syncing,
+    searching,
+    searchQuery,
+    searchResult,
+    toast,
+  } = studio
+
   const [editing, setEditing] = useState<KnowledgeRule | null | undefined>(undefined)
-  const [toast, setToast] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
-
-  // Document importer state
-  const [docName, setDocName] = useState('')
-  const [rawDocText, setRawDocText] = useState('')
-  const [maxChunkChars, setMaxChunkChars] = useState(650)
-  const [overlapChars, setOverlapChars] = useState(80)
-  const [draftChunks, setDraftChunks] = useState<DraftKnowledgeChunk[]>([])
-  const [visionMode, setVisionMode] = useState<'vlm' | 'ocr'>('vlm')
-  const [parsingFile, setParsingFile] = useState(false)
+  const [parseElapsedSec, setParseElapsedSec] = useState(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Search debugger state
-  const [searchQuery, setSearchQuery] = useState('')
-  const [searchResult, setSearchResult] = useState<KnowledgeSearchTestResult | null>(null)
+  useEffect(() => {
+    if (!parsingFile || !parsingStartedAt) {
+      setParseElapsedSec(0)
+      return
+    }
+    const syncElapsed = () => setParseElapsedSec(Math.max(0, Math.floor((Date.now() - parsingStartedAt) / 1000)))
+    syncElapsed()
+    const timer = window.setInterval(syncElapsed, 1000)
+    return () => window.clearInterval(timer)
+  }, [parsingFile, parsingStartedAt])
 
   const rulesQuery = useQuery({
     queryKey: workspaceId ? queryKeys.knowledgeRules(workspaceId) : ['knowledge-rules', 'empty'],
@@ -72,10 +105,8 @@ export function KnowledgeRulesPage() {
   })
 
   function showToast(tone: 'ok' | 'err', text: string) {
-    setToast({ tone, text })
-    window.setTimeout(() => {
-      setToast((current) => (current?.text === text ? null : current))
-    }, 3400)
+    if (!workspaceId) return
+    showKnowledgeToast(workspaceId, tone, text)
   }
 
   async function refreshAll() {
@@ -86,77 +117,35 @@ export function KnowledgeRulesPage() {
     ])
   }
 
+  const rules = rulesQuery.data ?? []
+
   useEffect(() => {
-    if (!rawDocText.trim()) {
-      setDraftChunks([])
+    if (!workspaceId || !linkedRuleId || !rules.length) return
+    if (handledLinkedRuleRef.current === linkedRuleId) return
+    const target = rules.find((item) => item.id === linkedRuleId)
+    handledLinkedRuleRef.current = linkedRuleId
+    setKnowledgeTab(workspaceId, 'library')
+    setKnowledgeFilter(workspaceId, 'ALL')
+    setKnowledgeKeyword(workspaceId, '')
+    if (!target) {
+      showKnowledgeToast(workspaceId, 'err', '这条被引用的规则可能已被删除，已为你展示全部规则')
       return
     }
-    setDraftChunks(chunkDocumentText(rawDocText, {
-      documentName: docName || '导入文档',
-      maxChunkChars,
-      overlapChars,
-    }))
-  }, [rawDocText, docName, maxChunkChars, overlapChars])
-
-  const syncMutation = useMutation({
-    mutationFn: async () => {
-      if (!workspaceId) throw new Error('未选择工作区')
-      return knowledgeStudioApi.sync(workspaceId)
-    },
-    onSuccess: async (res) => {
-      await statusQuery.refetch()
-      if (res.mode === 'LEXICAL_ONLY') {
-        showToast('ok', `已刷新，${res.totalActiveCount} 条备忘随时可查`)
-      } else {
-        showToast('ok', `记忆已更新：新记住 ${res.syncedCount} 条，已有 ${res.alreadyIndexedCount} 条`)
-      }
-    },
-    onError: (err) => showToast('err', getRequestError(err).message),
-  })
-
-  const batchImportMutation = useMutation({
-    mutationFn: async () => {
-      if (!workspaceId) throw new Error('未选择工作区')
-      const chosen = draftChunks.filter((c) => c.selected && c.title.trim() && c.content.trim())
-      if (!chosen.length) throw new Error('请至少勾选一条有效切片')
-      const created = await knowledgeRuleApi.createBatch(
-        workspaceId,
-        chosen.map((c) => ({ title: c.title.trim(), content: c.content.trim() })),
-      )
-      let syncNote = ''
-      if (statusQuery.data?.semanticEnabled) {
-        try {
-          const synced = await knowledgeStudioApi.sync(workspaceId)
-          syncNote = `，已同步向量 ${synced.syncedCount} 条`
-        } catch {
-          syncNote = '（可稍后点击同步向量）'
-        }
-      }
-      return { count: created.length, syncNote }
-    },
-    onSuccess: async ({ count, syncNote }) => {
-      setRawDocText('')
-      setDocName('')
-      setDraftChunks([])
-      await refreshAll()
-      setTab('library')
-      showToast('ok', `已导入 ${count} 条知识切片${syncNote}`)
-    },
-    onError: (err) => showToast('err', getRequestError(err).message),
-  })
-
-  const searchMutation = useMutation({
-    mutationFn: async (q: string) => {
-      if (!workspaceId) throw new Error('未选择工作区')
-      const trimmed = q.trim()
-      if (!trimmed) throw new Error('请输入要测试的问题')
-      return knowledgeStudioApi.search(workspaceId, trimmed)
-    },
-    onSuccess: (res) => setSearchResult(res),
-    onError: (err) => showToast('err', getRequestError(err).message),
-  })
-
-  const rules = rulesQuery.data ?? []
+    setHighlightedRuleId(target.id)
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const el = document.querySelector<HTMLElement>(`.rag-rule-card[data-rule-id="${CSS.escape(target.id)}"]`)
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }, 60)
+    })
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedRuleId((cur) => (cur === target.id ? null : cur))
+    }, 6000)
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.delete('ruleId')
+    setSearchParams(nextParams, { replace: true })
+    return () => window.clearTimeout(clearTimer)
+  }, [linkedRuleId, rules, searchParams, setSearchParams, workspaceId])
   const indexByRuleId = useMemo(() => {
     const map = new Map<string, KnowledgeIndexItemStatus>()
     for (const item of statusQuery.data?.items ?? []) map.set(item.ruleId, item)
@@ -185,64 +174,11 @@ export function KnowledgeRulesPage() {
   const ragStatus = statusQuery.data
   const selectedChunkCount = draftChunks.filter((c) => c.selected).length
 
-  async function fileToBase64(file: File): Promise<string> {
-    const buffer = await file.arrayBuffer()
-    const bytes = new Uint8Array(buffer)
-    let binary = ''
-    const chunkSize = 0x8000
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
-    }
-    return btoa(binary)
-  }
-
-  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file || !workspaceId) return
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
-    const plainTextExts = ['md', 'markdown', 'txt', 'csv', 'json']
-    const richExts = ['pdf', 'docx', 'xlsx', 'png', 'jpg', 'jpeg', 'webp', 'bmp']
-    if (!plainTextExts.includes(ext) && !richExts.includes(ext)) {
-      showToast('err', '支持 PDF / Word / Excel / 图片截图，以及 .md / .txt / .csv')
-      return
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      showToast('err', '文件请控制在 15MB 以内')
-      return
-    }
-    if (plainTextExts.includes(ext)) {
-      const text = await file.text()
-      setDocName(file.name)
-      setRawDocText(text)
-      showToast('ok', `已读入《${file.name}》，自动拆好了段落`)
-      return
-    }
-    setParsingFile(true)
-    try {
-      const contentBase64 = await fileToBase64(file)
-      const parsed = await knowledgeStudioApi.parseFile(workspaceId, file.name, contentBase64, visionMode)
-      if (!parsed.markdown.trim()) {
-        showToast('err', '没有从文件里识别出可读内容，请确认图片清晰或 PDF 未加密')
-        return
-      }
-      setDocName(file.name)
-      setRawDocText(parsed.markdown)
-      const engineHint = parsed.stats.visionEngine?.includes('qwen2.5vl')
-        ? '多模态理解完成'
-        : parsed.stats.visionEngine?.includes('rapidocr')
-          ? 'OCR 识别完成'
-          : '解析完成'
-      const extras = [
-        parsed.stats.tables > 0 ? `${parsed.stats.tables} 张表格` : '',
-        parsed.stats.ocrImages > 0 ? `${parsed.stats.ocrImages} 张图表/图片` : '',
-      ].filter(Boolean).join('、')
-      showToast('ok', `《${file.name}》${engineHint}${extras ? `（含 ${extras}）` : ''}，可微调后入库`)
-    } catch (err) {
-      showToast('err', getRequestError(err).message)
-    } finally {
-      setParsingFile(false)
-    }
+    void parseKnowledgeFileInBackground(workspaceId, file)
   }
 
   return (
@@ -274,11 +210,11 @@ export function KnowledgeRulesPage() {
           <button
             type="button"
             className="rag-sync-pill"
-            disabled={syncMutation.isPending}
-            onClick={() => syncMutation.mutate()}
+            disabled={syncing}
+            onClick={() => void syncKnowledgeInBackground(workspaceId, () => { void statusQuery.refetch() })}
           >
-            <RefreshCw size={13} className={syncMutation.isPending ? 'is-spinning' : ''} aria-hidden="true" />
-            <span>{syncMutation.isPending ? '更新中…' : '更新记忆'}</span>
+            <RefreshCw size={13} className={syncing ? 'is-spinning' : ''} aria-hidden="true" />
+            <span>{syncing ? '更新中…' : '更新记忆'}</span>
           </button>
           <button
             type="button"
@@ -305,7 +241,7 @@ export function KnowledgeRulesPage() {
           role="tab"
           aria-selected={tab === 'library'}
           className={tab === 'library' ? 'is-active' : ''}
-          onClick={() => setTab('library')}
+          onClick={() => setKnowledgeTab(workspaceId, 'library')}
         >
           <span>备忘条目</span>
           <em>{rules.length}</em>
@@ -315,17 +251,17 @@ export function KnowledgeRulesPage() {
           role="tab"
           aria-selected={tab === 'import'}
           className={tab === 'import' ? 'is-active' : ''}
-          onClick={() => setTab('import')}
+          onClick={() => setKnowledgeTab(workspaceId, 'import')}
         >
           <FileUp size={13} aria-hidden="true" />
-          <span>导入文档</span>
+          <span>{parsingFile ? '解析中…' : '导入文档'}</span>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'search'}
           className={tab === 'search' ? 'is-active' : ''}
-          onClick={() => setTab('search')}
+          onClick={() => setKnowledgeTab(workspaceId, 'search')}
         >
           <Search size={13} aria-hidden="true" />
           <span>问问看</span>
@@ -341,7 +277,7 @@ export function KnowledgeRulesPage() {
               type="search"
               value={keyword}
               placeholder="搜一下之前记过的约定…"
-              onChange={(event) => setKeyword(event.target.value)}
+              onChange={(event) => setKnowledgeKeyword(workspaceId, event.target.value)}
             />
           </div>
 
@@ -356,7 +292,7 @@ export function KnowledgeRulesPage() {
                 key={key}
                 type="button"
                 className={filter === key ? 'is-active' : ''}
-                onClick={() => setFilter(key)}
+                onClick={() => setKnowledgeFilter(workspaceId, key)}
               >
                 {label}
               </button>
@@ -381,11 +317,15 @@ export function KnowledgeRulesPage() {
                   <button
                     type="button"
                     key={rule.id}
-                    className={`rag-rule-card${rule.status !== 'ACTIVE' ? ' is-inactive' : ''}`}
+                    data-rule-id={rule.id}
+                    className={`rag-rule-card${rule.status !== 'ACTIVE' ? ' is-inactive' : ''}${highlightedRuleId === rule.id ? ' is-highlighted' : ''}`}
                     onClick={() => setEditing(rule)}
                   >
                     <div className="rag-rule-card-top">
                       <div className="rag-rule-badges">
+                        {highlightedRuleId === rule.id && (
+                          <span className="rag-badge is-cited">小序引用定位</span>
+                        )}
                         <span className={`rag-badge ${rule.source === 'AGENT' ? 'is-ai' : ''}`}>
                           {rule.source === 'AGENT' ? '聊出来的' : '手记/文档'}
                         </span>
@@ -412,11 +352,11 @@ export function KnowledgeRulesPage() {
           <div className="rag-status-switch" style={{ padding: '0 4px' }}>
             <span>图表/图片理解</span>
             <div>
-              <button type="button" className={visionMode === 'vlm' ? 'is-active' : ''} onClick={() => setVisionMode('vlm')}>
-                多模态读图
+              <button type="button" className={visionMode === 'ocr' ? 'is-active' : ''} onClick={() => setKnowledgeVisionMode(workspaceId, 'ocr')}>
+                极速 OCR（推荐）
               </button>
-              <button type="button" className={visionMode === 'ocr' ? 'is-active' : ''} onClick={() => setVisionMode('ocr')}>
-                极速 OCR
+              <button type="button" className={visionMode === 'vlm' ? 'is-active' : ''} onClick={() => setKnowledgeVisionMode(workspaceId, 'vlm')}>
+                多模态读图（较慢）
               </button>
             </div>
           </div>
@@ -432,11 +372,15 @@ export function KnowledgeRulesPage() {
               type="file"
               accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp,.bmp,.md,.markdown,.txt,.csv,.json"
               hidden
-              onChange={(event) => void handleFileChange(event)}
+              onChange={handleFileChange}
             />
             <UploadCloud size={22} strokeWidth={1.7} aria-hidden="true" />
-            <b>{parsingFile ? (visionMode === 'vlm' ? '多模态模型正在读图与整理结构…' : '正在快速识别文档与图片文字…') : '挑一份文档或截图传上来'}</b>
-            <small>支持 PDF、Word、Excel、图表截图与 .md/.txt；表格自动保表头，图表默认走本地 Qwen2.5-VL 读图</small>
+            <b>
+              {parsingFile
+                ? `正在解析《${parsingFileName}》… 已用 ${parseElapsedSec}s（切走页面也不中断）`
+                : '挑一份文档或截图传上来'}
+            </b>
+            <small>支持 PDF、Word、Excel、图表截图与 .md/.txt；默认走本地极速 OCR 秒级识别，复杂图表可切多模态读图</small>
           </button>
 
           <div className="rag-import-box">
@@ -447,7 +391,7 @@ export function KnowledgeRulesPage() {
                 value={docName}
                 maxLength={80}
                 placeholder="比如：春季教务与请假补课说明"
-                onChange={(event) => setDocName(event.target.value)}
+                onChange={(event) => setKnowledgeDocField(workspaceId, { docName: event.target.value })}
               />
             </label>
 
@@ -460,7 +404,7 @@ export function KnowledgeRulesPage() {
                   max={1600}
                   step={50}
                   value={maxChunkChars}
-                  onChange={(event) => setMaxChunkChars(Number(event.target.value))}
+                  onChange={(event) => setKnowledgeDocField(workspaceId, { maxChunkChars: Number(event.target.value) })}
                 />
               </label>
               <label className="rag-field">
@@ -471,7 +415,7 @@ export function KnowledgeRulesPage() {
                   max={200}
                   step={20}
                   value={overlapChars}
-                  onChange={(event) => setOverlapChars(Number(event.target.value))}
+                  onChange={(event) => setKnowledgeDocField(workspaceId, { overlapChars: Number(event.target.value) })}
                 />
               </label>
             </div>
@@ -482,7 +426,7 @@ export function KnowledgeRulesPage() {
                 rows={5}
                 value={rawDocText}
                 placeholder={'# 请假与补课规定\n学生提前 24 小时请假可调课一次...\n\n# 取消与调课约定\n临时取消课程需在课后记录中注明原因...'}
-                onChange={(event) => setRawDocText(event.target.value)}
+                onChange={(event) => setKnowledgeDocField(workspaceId, { rawDocText: event.target.value })}
               />
             </label>
           </div>
@@ -494,11 +438,11 @@ export function KnowledgeRulesPage() {
                 <button
                   type="button"
                   className="rag-add-pill"
-                  disabled={selectedChunkCount === 0 || batchImportMutation.isPending}
-                  onClick={() => batchImportMutation.mutate()}
+                  disabled={selectedChunkCount === 0 || importing}
+                  onClick={() => void batchImportKnowledgeInBackground(workspaceId, Boolean(ragStatus?.semanticEnabled), refreshAll)}
                 >
                   <Check size={14} aria-hidden="true" />
-                  <span>{batchImportMutation.isPending ? '收进知识库…' : `收进这 ${selectedChunkCount} 段`}</span>
+                  <span>{importing ? '收进知识库…' : `收进这 ${selectedChunkCount} 段`}</span>
                 </button>
               </div>
 
@@ -510,7 +454,7 @@ export function KnowledgeRulesPage() {
                         <input
                           type="checkbox"
                           checked={chunk.selected}
-                          onChange={(event) => setDraftChunks((prev) =>
+                          onChange={(event) => updateKnowledgeDraftChunks(workspaceId, (prev) =>
                             prev.map((item) => item.id === chunk.id ? { ...item, selected: event.target.checked } : item),
                           )}
                         />
@@ -522,7 +466,7 @@ export function KnowledgeRulesPage() {
                       type="text"
                       value={chunk.title}
                       maxLength={120}
-                      onChange={(event) => setDraftChunks((prev) =>
+                      onChange={(event) => updateKnowledgeDraftChunks(workspaceId, (prev) =>
                         prev.map((item) => item.id === chunk.id ? { ...item, title: event.target.value } : item),
                       )}
                     />
@@ -530,7 +474,7 @@ export function KnowledgeRulesPage() {
                       rows={3}
                       value={chunk.content}
                       maxLength={2000}
-                      onChange={(event) => setDraftChunks((prev) =>
+                      onChange={(event) => updateKnowledgeDraftChunks(workspaceId, (prev) =>
                         prev.map((item) => item.id === chunk.id ? { ...item, content: event.target.value } : item),
                       )}
                     />
@@ -549,7 +493,7 @@ export function KnowledgeRulesPage() {
             className="rag-test-form"
             onSubmit={(event: FormEvent) => {
               event.preventDefault()
-              searchMutation.mutate(searchQuery)
+              void searchKnowledgeInBackground(workspaceId, searchQuery)
             }}
           >
             <div className="rag-search-bar">
@@ -558,16 +502,16 @@ export function KnowledgeRulesPage() {
                 type="text"
                 value={searchQuery}
                 placeholder="试试像平时一样问一句，看助手会翻出哪几条…"
-                onChange={(event) => setSearchQuery(event.target.value)}
+                onChange={(event) => setKnowledgeSearchQuery(workspaceId, event.target.value)}
               />
             </div>
             <button
               type="submit"
               className="rag-add-pill"
-              disabled={!searchQuery.trim() || searchMutation.isPending}
+              disabled={!searchQuery.trim() || searching}
             >
               <Cpu size={14} aria-hidden="true" />
-              <span>{searchMutation.isPending ? '翻找中…' : '搜搜看'}</span>
+              <span>{searching ? '翻找中…' : '搜搜看'}</span>
             </button>
           </form>
 
@@ -577,8 +521,8 @@ export function KnowledgeRulesPage() {
                 key={q}
                 type="button"
                 onClick={() => {
-                  setSearchQuery(q)
-                  searchMutation.mutate(q)
+                  setKnowledgeSearchQuery(workspaceId, q)
+                  void searchKnowledgeInBackground(workspaceId, q)
                 }}
               >
                 {q}

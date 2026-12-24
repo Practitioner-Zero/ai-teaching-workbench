@@ -61,6 +61,7 @@ export class AgentController {
     const textId = crypto.randomUUID();
     let started = false;
     let receivedText = false;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     const cancel = () => { if (!response.raw.writableFinished) controller.abort(); };
     response.raw.on('close', cancel);
     const write = async (chunk: UIStreamChunk) => {
@@ -81,6 +82,9 @@ export class AgentController {
           }).send(output);
           output.write(encodeSse({ type: 'start', messageId: crypto.randomUUID() }));
           output.write(encodeSse({ type: 'text-start', id: textId }));
+          heartbeat = setInterval(() => {
+            if (!controller.signal.aborted && !output.writableEnded) output.write(': ping\n\n');
+          }, 10_000);
         },
         onText: async (delta) => {
           receivedText = true;
@@ -105,6 +109,7 @@ export class AgentController {
       }
       output.end('data: [DONE]\n\n');
     } finally {
+      if (heartbeat) clearInterval(heartbeat);
       response.raw.removeListener('close', cancel);
       if (!output.writableEnded) output.end();
     }
@@ -189,6 +194,7 @@ export class AgentController {
     const textId = crypto.randomUUID();
     let started = false;
     let receivedText = false;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     const cancel = () => { if (!response.raw.writableFinished) controller.abort(); };
     response.raw.on('close', cancel);
     const write = async (chunk: UIStreamChunk) => {
@@ -209,6 +215,9 @@ export class AgentController {
           }).send(output);
           output.write(encodeSse({ type: 'start', messageId: crypto.randomUUID() }));
           output.write(encodeSse({ type: 'text-start', id: textId }));
+          heartbeat = setInterval(() => {
+            if (!controller.signal.aborted && !output.writableEnded) output.write(': ping\n\n');
+          }, 10_000);
         },
         onText: async (delta) => {
           receivedText = true;
@@ -233,6 +242,7 @@ export class AgentController {
       }
       output.end('data: [DONE]\n\n');
     } finally {
+      if (heartbeat) clearInterval(heartbeat);
       response.raw.removeListener('close', cancel);
       if (!output.writableEnded) output.end();
     }

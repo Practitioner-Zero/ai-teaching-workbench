@@ -19,6 +19,7 @@ import { LessonGroupsPage } from './features/catalog/LessonGroupsPage'
 import { StatisticsPage } from './features/statistics/StatisticsPage'
 import { CustomModelSettingsCard } from './features/settings/CustomModelSettingsCard'
 import { formatCurrencyFen, formatMinutes } from './lib/format'
+import { detectPayMode, payModeLabel } from './lib/compensationMode'
 import { useWorkspace } from './workspace/WorkspaceContext'
 import { useAuth } from './auth/AuthContext'
 
@@ -130,7 +131,7 @@ function AccountControls() {
       {workspaceId && <label className="workspace-select"><b>当前工作区</b><ValueSelect aria-label="当前工作区" value={workspaceId} onValueChange={setWorkspaceId} disabled={busy}>{me?.workspaces.map((workspace, index) => <option key={workspace.id} value={workspace.id}>{me.workspaces.length === 1 ? '个人工作区' : '工作区 ' + (index + 1)}</option>)}</ValueSelect></label>}
       {error && <p className="inline-error" role="alert">{error}</p>}
       <div className="settings-attribution">
-        <span>课间 KEJIAN · Open Source under Apache-2.0</span>
+        <span>课序 KEXU · Open Source under Apache-2.0</span>
         <a href="https://github.com/Practitioner-Zero/ai-teaching-workbench" target="_blank" rel="noreferrer">
           By Practitioner-Zero <ArrowUpRight size={13} aria-hidden="true" />
         </a>
@@ -157,21 +158,25 @@ function SettingsContent() {
 
   const bootstrap = bootstrapQuery.data
   const rule = bootstrap.compensationRule
+  const payMode = detectPayMode(rule)
   const activeStudentsCount = bootstrap.students.filter((item) => item.status === 'ACTIVE').length
   const activeSubjectsCount = bootstrap.subjects.filter((item) => item.status === 'ACTIVE').length
 
   return (
     <>
-      <Header title="我的账本" subtitle={`薪资规则 V${rule.versionNumber} · ${rule.effectiveFrom.slice(0, 7).replace('-', '.')} 起生效`} />
+      <Header title="我的账本" subtitle={`薪资规则 V${rule.versionNumber} · ${payModeLabel(payMode)} · ${rule.effectiveFrom.slice(0, 7).replace('-', '.')} 起生效`} />
       <section className="settings-overview">
-        <div className="settings-overview-heading"><span>COMPENSATION / BASELINE</span><i>V{rule.versionNumber}</i></div>
+        <div className="settings-overview-heading"><span>COMPENSATION / {payModeLabel(payMode)}</span><i>V{rule.versionNumber}</i></div>
         <div className="settings-overview-stage">
-          <div className="settings-base-pay"><strong>{formatCurrencyFen(rule.monthlyBaseSalaryFen)}</strong><span>月度底薪</span></div>
+          <div className="settings-base-pay">
+            <strong>{payMode === 'HOURS_ONLY' ? '仅记课时' : rule.monthlyBaseSalaryFen > 0 ? formatCurrencyFen(rule.monthlyBaseSalaryFen) : '纯课时费'}</strong>
+            <span>{payMode === 'HOURS_ONLY' ? '专注排课统计' : rule.monthlyBaseSalaryFen > 0 ? '月度底薪' : '无底薪模式'}</span>
+          </div>
           <FolioStack3D />
         </div>
         <dl className="settings-overview-facts">
-          <div><dt>义务课时</dt><dd>{formatMinutes(rule.monthlyObligationMinutes)}</dd></div>
-          <div><dt>一对一</dt><dd>{formatCurrencyFen(rule.oneToOneHourlyRateFen)}<small>/时</small></dd></div>
+          <div><dt>{rule.monthlyObligationMinutes > 0 ? '义务课时' : '义务门槛'}</dt><dd>{rule.monthlyObligationMinutes > 0 ? formatMinutes(rule.monthlyObligationMinutes) : '无门槛'}</dd></div>
+          <div><dt>一对一</dt><dd>{payMode === 'HOURS_ONLY' ? '不计金额' : <>{formatCurrencyFen(rule.oneToOneHourlyRateFen)}<small>/时</small></>}</dd></div>
           <div><dt>时长口径</dt><dd>{rule.durationBasis === 'ACTUAL' ? '实际授课' : '计划排课'}</dd></div>
         </dl>
       </section>
@@ -248,6 +253,7 @@ export default function App() {
     <Shell persistentAgent={agentMounted && workspaceId ? <AgentPage key={workspaceId} /> : undefined}>
       <Routes>
         <Route path="/" element={<TodayPage />} />
+        <Route path="/today" element={<TodayPage />} />
         <Route path="/statistics" element={<StatisticsPage />} />
         <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/agent" element={null} />

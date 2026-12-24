@@ -4,8 +4,8 @@
 
 $ErrorActionPreference = "Stop"
 $serverUri = [uri]$ServerUrl
-if (-not $serverUri.IsAbsoluteUri -or $serverUri.Scheme -ne "https" -or $serverUri.UserInfo -or $serverUri.Query -or $serverUri.Fragment -or $serverUri.AbsolutePath -ne "/") {
-  throw "请填写 HTTPS 站点根地址，例如 https://example.trycloudflare.com"
+if (-not $serverUri.IsAbsoluteUri -or ($serverUri.Scheme -ne "https" -and $serverUri.Scheme -ne "http") -or $serverUri.UserInfo -or $serverUri.Query -or $serverUri.Fragment) {
+  throw "请填写有效的 HTTP/HTTPS 站点地址，例如 http://101.43.38.112/today 或 https://your-domain.com/today"
 }
 $node = if ($env:TEACHING_WORKBENCH_NODE_EXE) { $env:TEACHING_WORKBENCH_NODE_EXE } elseif (Test-Path "D:/nvm/nvm/v20.19.0/node.exe") { "D:/nvm/nvm/v20.19.0/node.exe" } else { (Get-Command node).Source }
 $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $env:USERPROFILE ".jdks/jbr-21.0.11" }
@@ -38,10 +38,15 @@ try {
   $version = $metadata.elements[0].versionName
   $outputDir = Join-Path $PSScriptRoot "output/apk"
   [void][IO.Directory]::CreateDirectory($outputDir)
-  $destination = Join-Path $outputDir "teacher-workbench-$version-trial-$(Get-Date -Format yyyyMMdd-HHmmss).apk"
+  $destination = Join-Path $outputDir "kexu-$version-$(Get-Date -Format yyyyMMdd-HHmmss).apk"
   Copy-Item -LiteralPath "android/app/build/outputs/apk/debug/app-debug.apk" -Destination $destination -ErrorAction Stop
-  Write-Host "试用包已生成：$destination"
-  Write-Host "服务地址：$($env:CAPACITOR_SERVER_URL)；通道停止后此包无法联网，请保持服务运行。"
+  $publicDownloadsDir = Join-Path $PSScriptRoot "frontend/public/downloads"
+  [void][IO.Directory]::CreateDirectory($publicDownloadsDir)
+  $publicApk = Join-Path $publicDownloadsDir "kexu.apk"
+  Copy-Item -LiteralPath "android/app/build/outputs/apk/debug/app-debug.apk" -Destination $publicApk -Force -ErrorAction Stop
+  Write-Host "APK 已生成：$destination"
+  Write-Host "官网直链包已更新：$publicApk"
+  Write-Host "服务地址：$($env:CAPACITOR_SERVER_URL)"
 } finally {
   Pop-Location
   $env:JAVA_HOME = $previousJava

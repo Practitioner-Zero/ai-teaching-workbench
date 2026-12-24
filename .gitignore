@@ -59,3 +59,12 @@ output/postgresql-workbench-data/
 
 vector-store/.data/
 doc-parser/.models/
+
+# Large build binaries & private marketing website assets (served via host volume)
+*.apk
+frontend/public/landing.html
+frontend/public/assets/landing/
+frontend/public/1.png
+frontend/public/e4930707-4f6e-4947-b68e-4ec58d0ff809.png
+frontend/public/官网1.png
+frontend/public/官网2.png

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 // Application limit on serialized message bytes, not a model window or token count.
 // Tool schemas/protocol overhead are outside this measure; provider limits still apply.
-export const MODEL_INPUT_BYTE_LIMIT = 20_000;
+export const MODEL_INPUT_BYTE_LIMIT = 120_000;
 export function estimateContextBytes(messages: BaseMessage[]): number {
   return messages.reduce((total, message) => total + 16 + Buffer.byteLength(JSON.stringify({
     role: message.getType(), content: message.content, name: message.name,

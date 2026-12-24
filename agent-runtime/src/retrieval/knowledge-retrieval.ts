@@ -69,6 +69,14 @@ export function createRuleRetriever(dependencies: {
     return (await loadAll(workspaceId)).filter(rule => rule.status === 'ACTIVE');
   }
   return {
+    async listActiveTitles(workspaceId: string): Promise<string[]> {
+      try {
+        const active = await current(workspaceId);
+        return active.slice(0, 60).map((rule) => rule.title.trim()).filter(Boolean);
+      } catch {
+        return [];
+      }
+    },
     async retrieve(workspaceId: string, query: string, signal?: AbortSignal) {
       return traceOperation('agent.retrieval', { 'workspace.id': workspaceId, 'retrieval.semantic': !!dependencies.semantic, 'retrieval.rerank': !!dependencies.rerank }, async () => {
       try {

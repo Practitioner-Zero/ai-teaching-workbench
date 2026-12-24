@@ -17,6 +17,7 @@ export function Shell({ children, persistentAgent }: { children: ReactNode; pers
   const isAgent = location.pathname === '/agent' && Boolean(workspaceId)
   const section = workspaceId ? location.pathname.split('/')[1] || 'today' : 'entry'
   const [theme] = useTheme()
+  const [keyboardOpen, setKeyboardOpen] = useState(false)
   const reduceMotion = useReducedMotion()
 
   useEffect(() => {
@@ -24,28 +25,38 @@ export function Shell({ children, persistentAgent }: { children: ReactNode; pers
   }, [location.pathname])
 
   useEffect(() => {
-    if (!isAgent) return
     const viewport = window.visualViewport
-    const resize = () => shell.current?.style.setProperty('--agent-viewport-height', `${viewport?.height ?? window.innerHeight}px`)
-    resize()
-    viewport?.addEventListener('resize', resize)
-    window.addEventListener('resize', resize)
+    let baseline = Math.max(window.innerHeight, viewport?.height ?? window.innerHeight)
+    const updateViewport = () => {
+      const currentHeight = viewport?.height ?? window.innerHeight
+      if (currentHeight > baseline) baseline = currentHeight
+      const isKeyboard = baseline - currentHeight > 140
+      setKeyboardOpen(isKeyboard)
+      if (isAgent) {
+        shell.current?.style.setProperty('--agent-viewport-height', `${currentHeight}px`)
+      } else {
+        shell.current?.style.removeProperty('--agent-viewport-height')
+      }
+    }
+    updateViewport()
+    viewport?.addEventListener('resize', updateViewport)
+    window.addEventListener('resize', updateViewport)
     return () => {
-      viewport?.removeEventListener('resize', resize)
-      window.removeEventListener('resize', resize)
+      viewport?.removeEventListener('resize', updateViewport)
+      window.removeEventListener('resize', updateViewport)
       shell.current?.style.removeProperty('--agent-viewport-height')
     }
   }, [isAgent])
 
   return (
-    <div ref={shell} data-section={section} className={`app-shell theme-${theme}${isAgent ? ' app-shell-agent' : ''}`}>
+    <div ref={shell} data-section={section} className={`app-shell theme-${theme}${isAgent ? ' app-shell-agent' : ''}${keyboardOpen ? ' is-keyboard-open' : ''}`}>
       <AmbientBackdrop section={section} />
       <header className="shell-top">
-        <Link className="shell-wordmark" to="/">
+        <Link className="shell-wordmark" to="/today">
           <BrandMark />
           <span className="shell-wordmark-copy">
-            <b>课间</b>
-            <small>KEJIAN</small>
+            <b>课序</b>
+            <small>KEXU</small>
           </span>
         </Link>
         <ThemePopoverButton />
@@ -70,11 +81,11 @@ export function Shell({ children, persistentAgent }: { children: ReactNode; pers
         )}
       </main>
       {workspaceId && <nav className="bottom-nav" aria-label="主导航">
-        <NavItem to="/" label="今日" icon={<Sun size={20} strokeWidth={1.85} />} active={location.pathname === '/'} />
-        <NavItem to="/calendar" label="日历" icon={<CalendarDays size={20} strokeWidth={1.85} />} active={location.pathname === '/calendar'} />
-        <NavItem to="/statistics" label="统计" icon={<ChartNoAxesColumnIncreasing size={20} strokeWidth={1.85} />} active={location.pathname === '/statistics'} />
-        <NavItem to="/agent" label="小序" icon={<Sparkles size={20} strokeWidth={1.85} />} active={location.pathname === '/agent'} />
-        <NavItem to="/settings" label="我的" icon={<UserRound size={20} strokeWidth={1.85} />} active={location.pathname.startsWith('/settings')} />
+        <NavItem to="/today" label="今日" icon={<Sun size={18} strokeWidth={1.9} />} active={location.pathname === '/' || location.pathname === '/today'} />
+        <NavItem to="/calendar" label="日历" icon={<CalendarDays size={18} strokeWidth={1.9} />} active={location.pathname === '/calendar'} />
+        <NavItem to="/statistics" label="统计" icon={<ChartNoAxesColumnIncreasing size={18} strokeWidth={1.9} />} active={location.pathname === '/statistics'} />
+        <NavItem to="/agent" label="小序" icon={<Sparkles size={18} strokeWidth={1.9} />} active={location.pathname === '/agent'} />
+        <NavItem to="/settings" label="我的" icon={<UserRound size={18} strokeWidth={1.9} />} active={location.pathname.startsWith('/settings')} />
       </nav>}
     </div>
   )

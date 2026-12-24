@@ -32,6 +32,18 @@ import { WeekTimetableGrid, type WeekDisplayStyle } from './WeekTimetableGrid'
 
 type CalendarMode = 'day' | 'week' | 'month'
 
+interface CalendarSavedView {
+  date?: string
+  mode: CalendarMode
+  keyword: string
+  studentId: string
+  subjectId: string
+  lessonType: string
+  status: string
+}
+
+const calendarSavedViewByWorkspace = new Map<string, CalendarSavedView>()
+
 export function CalendarPage() {
   const { workspaceId } = useWorkspace()
   if (!workspaceId) return <WorkspaceRequired />
@@ -44,8 +56,9 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
   const linkedDate = searchParams.get('date')
   const linkedView = searchParams.get('view')
   const now = useNow()
-  const [date, setDate] = useState<string>()
-  const [mode, setMode] = useState<CalendarMode>('week')
+  const saved = calendarSavedViewByWorkspace.get(workspaceId)
+  const [date, setDate] = useState<string | undefined>(() => saved?.date)
+  const [mode, setMode] = useState<CalendarMode>(() => saved?.mode ?? 'week')
   const [createOpen, setCreateOpen] = useState(false)
   const [createTemplate, setCreateTemplate] = useState<LessonView>()
   const [recurringOpen, setRecurringOpen] = useState(false)
@@ -59,11 +72,14 @@ function CalendarContent({ workspaceId }: { workspaceId: string }) {
   const [batchSelection, setBatchSelection] = useState<string[]>([])
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
   const [selectionMode, setSelectionMode] = useState(false)
-  const [keyword, setKeyword] = useState('')
-  const [studentId, setStudentId] = useState('')
-  const [subjectId, setSubjectId] = useState('')
-  const [lessonType, setLessonType] = useState('')
-  const [status, setStatus] = useState('')
+  const [keyword, setKeyword] = useState(() => saved?.keyword ?? '')
+  const [studentId, setStudentId] = useState(() => saved?.studentId ?? '')
+  const [subjectId, setSubjectId] = useState(() => saved?.subjectId ?? '')
+  const [lessonType, setLessonType] = useState(() => saved?.lessonType ?? '')
+  const [status, setStatus] = useState(() => saved?.status ?? '')
+  useEffect(() => {
+    calendarSavedViewByWorkspace.set(workspaceId, { date, mode, keyword, studentId, subjectId, lessonType, status })
+  }, [workspaceId, date, mode, keyword, studentId, subjectId, lessonType, status])
   function openCreateLesson(templateLesson?: LessonView) {
     setCreateTemplate(templateLesson)
     setCreateOpen(true)

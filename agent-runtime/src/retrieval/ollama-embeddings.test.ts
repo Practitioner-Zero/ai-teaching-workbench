@@ -100,3 +100,33 @@ test('deadline covers response body consumption, not just headers', async () => 
   });
   await assert.rejects(adapter.embed(['文本']), { code: 'EMBEDDING_TIMEOUT' });
 });
+
+test('openai-compatible embedding provider sends Bearer auth and orders vectors by index', async () => {
+  const openaiConfig = readEmbeddingConfig({
+    EMBEDDING_PROVIDER: 'openai',
+    OPENAI_EMBEDDING_BASE_URL: 'https://api.siliconflow.cn/v1',
+    OPENAI_EMBEDDING_API_KEY: 'sk-test-token',
+    OPENAI_EMBEDDING_MODEL: 'BAAI/bge-m3',
+    OPENAI_EMBEDDING_DIMENSIONS: '1024',
+    OPENAI_EMBEDDING_TIMEOUT_MS: '5000',
+  });
+  assert.ok(openaiConfig && openaiConfig.provider === 'openai');
+  const first = vector();
+  const second = Array.from({ length: 1024 }, (_, index) => index === 0 ? -1 : 0);
+  const adapter = createOllamaEmbeddings(openaiConfig, async (url, init) => {
+    assert.equal(String(url), 'https://api.siliconflow.cn/v1/embeddings');
+    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer sk-test-token');
+    assert.deepEqual(JSON.parse(String(init?.body)), { model: 'BAAI/bge-m3', input: ['规则一', '规则二'], encoding_format: 'float' });
+    return Response.json({
+      data: [
+        { index: 1, embedding: second },
+        { index: 0, embedding: first },
+      ],
+    });
+  });
+  assert.deepEqual(await adapter.embed(['规则一', '规则二']), {
+    model: 'BAAI/bge-m3',
+    dimensions: 1024,
+    vectors: [first, second],
+  });
+});

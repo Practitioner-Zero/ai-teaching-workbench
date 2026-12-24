@@ -3372,15 +3372,24 @@ body {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
-  margin: 0;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  margin: 0 2px 6px 0;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, .22);
-  background: rgba(255, 255, 255, .12);
-  color: var(--glass-muted);
+  border: 0;
+  background: rgba(255, 255, 255, .16);
+  color: rgba(255, 255, 255, .78);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+.agent-clear-draft:hover,
+.agent-clear-draft:active {
+  background: rgba(255, 255, 255, .28);
+  color: #fff;
+  transform: scale(1.06);
 }
 .app-shell .agent-voice-btn {
   flex: 0 0 auto;
@@ -4123,8 +4132,16 @@ body {
 .app-shell-agent > .screen > .screen-stage {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
+}
+.app-shell-agent .agent-workspace,
+.app-shell-agent .agent-conversation {
+  width: 100%;
+  min-width: 0;
 }
 
 /* 顶栏品牌与主题图标微交互 */
@@ -4498,4 +4515,660 @@ body {
 .app-shell .primary-button,
 .app-shell .secondary-button {
   font-size: 0.90625rem;
+}
+
+/* ==================== 10. 全机型移动端适配、紧凑导航栏、键盘防遮挡与现代信息密度 (v4.1) ==================== */
+html, body, #root {
+  min-height: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+}
+
+/* 全屏背景图强制完整铺满，去除底部裁切渐隐遮罩，让 5 个页面均完整呈现背景图 */
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+}
+.ambient-backdrop .ambient-photo-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  opacity: .84;
+  filter: saturate(1.06) contrast(1.02) brightness(.88);
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.ambient-backdrop .ambient-scrim {
+  background: linear-gradient(180deg, rgba(14, 24, 38, .22) 0%, rgba(14, 24, 38, .18) 52%, rgba(12, 20, 32, .30) 100%);
+}
+
+/* 1) 紧凑且比例协调的底部导航栏（50–52px，兼顾美观与拇指舒适点击） */
+.app-shell:not(.app-shell-agent) > .bottom-nav {
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(calc(100% - 20px), 520px);
+  min-height: 52px;
+  padding: 4px 5px;
+}
+.app-shell.app-shell-agent > .bottom-nav {
+  width: min(calc(100% - 20px), 528px);
+  min-height: 50px;
+  padding: 4px 5px;
+  margin: 4px auto max(8px, env(safe-area-inset-bottom));
+}
+.app-shell .nav-item {
+  min-height: 42px;
+  padding: 4px 2px 3px;
+  gap: 2px;
+  font-size: 10.5px;
+  line-height: 1.1;
+}
+.app-shell:not(.app-shell-agent) > .screen {
+  padding-bottom: calc(68px + env(safe-area-inset-bottom));
+}
+
+/* 软键盘弹起时自动隐藏底部导航栏并收紧顶栏，杜绝遮挡输入框与表单 */
+.app-shell.is-keyboard-open > .bottom-nav {
+  display: none !important;
+}
+.app-shell.is-keyboard-open .shell-top {
+  min-height: calc(36px + env(safe-area-inset-top));
+  padding-block: 2px;
+}
+
+/* 2) 统一比例的顶栏与小序头部 */
+.app-shell .shell-top {
+  min-height: calc(44px + env(safe-area-inset-top));
+  padding: calc(5px + env(safe-area-inset-top)) 14px 5px;
+}
+.app-shell .glass-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+.app-shell .shell-wordmark-copy b {
+  font-size: 14px;
+}
+.app-shell .shell-wordmark-copy small {
+  font-size: 9px;
+}
+.app-shell .theme-trigger {
+  width: 34px;
+  height: 34px;
+}
+.app-shell .agent-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 2px 6px;
+  margin-bottom: 2px;
+}
+.app-shell .agent-chat-title h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.app-shell .agent-conversation-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.app-shell .agent-chat-action {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* 3) 恢复原小序 4 张风景扇形卡与顶部圆环的惊艳大气比例，同时保持单行分类与无截断 */
+@media (max-width: 640px) {
+  .agent-empty-stage {
+    gap: 2px;
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
+  .app-shell .agent-hero {
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .agent-fan-stage {
+    gap: 3px;
+    padding-bottom: 4px;
+  }
+  .agent-stage-avatar {
+    width: 42px;
+    height: 42px;
+    margin-bottom: 2px;
+    border-width: 1.8px;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, .16), 0 10px 22px rgba(var(--glass-shadow-rgb), .30);
+  }
+  .agent-fan-eyebrow {
+    font-size: 11.5px;
+  }
+  .agent-fan-dots {
+    gap: 5px;
+    font-size: 11px;
+  }
+  .agent-fan-dots i {
+    width: 4.5px;
+    height: 4.5px;
+  }
+  .agent-fan-dots i.is-wide {
+    width: 18px;
+  }
+  .agent-fan-backdrop-word {
+    margin: -2px 0 -22px;
+    font-size: clamp(44px, 13.5vw, 54px);
+    letter-spacing: .10em;
+    opacity: .90;
+  }
+  .agent-fan-deck {
+    height: 146px;
+    padding-inline: 6px;
+  }
+  .agent-fan-card {
+    width: 88px;
+    height: 122px;
+    padding: 8px 7px;
+    margin-inline: -11px;
+    border-radius: 14px;
+    border-width: 1.6px;
+  }
+  .agent-fan-card b {
+    font-size: 11.5px;
+    line-height: 1.15;
+  }
+  .agent-fan-card.is-selected {
+    transform: translateY(-8px) scale(1.06) !important;
+  }
+  .app-shell .agent-preset-sheet {
+    margin-top: -16px;
+    padding: 10px 11px 10px;
+    gap: 7px;
+    border-radius: 22px;
+  }
+  .agent-preset-sheet-top {
+    font-size: 11px;
+  }
+  .agent-preset-sheet-top > span:last-child {
+    font-size: 10px;
+  }
+  .agent-preset-tabs {
+    justify-content: space-between;
+    gap: 2px;
+    padding-bottom: 0;
+  }
+  .app-shell .agent-preset-tab {
+    min-height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+  .agent-preset-list {
+    gap: 8px;
+    max-height: 172px;
+    overflow-y: auto;
+    padding-right: 1px;
+    scrollbar-width: none;
+  }
+  .agent-preset-list::-webkit-scrollbar {
+    display: none;
+  }
+  .app-shell .agent-preset-row .agent-preset-main {
+    padding: 8px 10px;
+    gap: 11px;
+    border-radius: 15px;
+    align-items: center;
+  }
+  .app-shell .agent-prompt-thumb {
+    width: 50px;
+    height: 50px;
+    min-width: 50px;
+    min-height: 50px;
+    border-radius: 12px;
+    border: 1.4px solid rgba(255, 255, 255, .48);
+  }
+  .agent-preset-copy {
+    min-width: 0;
+    display: grid;
+    gap: 3px;
+  }
+  .agent-preset-copy b {
+    font-size: 13px;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .agent-preset-copy small {
+    font-size: 11px;
+    line-height: 1.28;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-shell .agent-preset-row .agent-preset-fill {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+}
+
+/* 3.5) 锁定输入框宽度杜绝 AI 回复时抖动变窄 + 黄金 46px 舒适输入高度 */
+.app-shell .agent-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.app-shell .agent-input-bar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 46px;
+  padding: 5px 7px 5px 14px;
+  border-radius: 24px;
+}
+.app-shell .agent-input-bar textarea {
+  height: 34px;
+  min-height: 34px;
+  max-height: 108px;
+  padding: 6px 2px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.app-shell .agent-send-btn,
+.app-shell .agent-voice-btn,
+.app-shell .agent-stop-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* 3.8) 打破全站“处处毛玻璃大盒子”单调感：三层呼吸感排版 + 语义微彩（高质活人感） */
+/* 今日页 Hero 解放至开放画布（去外框），让实景镂空日期与问候直接呼吸在背景之上 */
+.app-shell .today-hero-card {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 4px 2px 6px !important;
+}
+.app-shell .today-hero-kicker span:first-child {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: rgba(255, 255, 255, .86);
+}
+/* 唯一视觉焦点卡：下一节课（左侧天蓝高光条 + 柔和浮雕） */
+.app-shell .today-next {
+  border-left: 3px solid var(--ice-accent, #74b8f7) !important;
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .08) 100%),
+    rgba(var(--glass-surface-rgb), .52) !important;
+  padding: 13px 14px !important;
+  border-radius: 18px !important;
+}
+/* 今日/待记/未来7天列表去重框，改用开放排版 + 轻细分割线，大幅提升呼吸感与活人感 */
+.app-shell .dashboard-queue {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 6px 2px !important;
+}
+.app-shell .today-pending-row,
+.app-shell .upcoming-row {
+  background: rgba(var(--glass-surface-rgb), .32);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 14px;
+}
+.app-shell .overdue-queue .queue-heading h2::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, .65);
+  vertical-align: middle;
+}
+/* 课程列表卡：左侧语义色条，一眼区分课程状态，不再千篇一律灰框 */
+.app-shell .lesson-card {
+  border-left: 3px solid color-mix(in srgb, var(--ice-accent, #74b8f7) 76%, #fff);
+  background: rgba(var(--glass-surface-rgb), .40);
+}
+/* 统计页明细区去重框，改用轻量清晰台账层次 */
+.app-shell .salary-ledger-section {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding-inline: 2px !important;
+}
+/* 我的页：教学资料区去外层大盒，为 4 个核心入口赋予柔和语义彩色徽标 */
+.app-shell .settings-group:last-of-type {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 6px 2px !important;
+}
+.app-shell .settings-bento-tile:nth-child(1) .settings-bento-top i {
+  background: linear-gradient(145deg, rgba(96, 165, 250, .42), rgba(59, 130, 246, .20));
+  border-color: rgba(147, 197, 253, .55);
+  color: #eff6ff;
+}
+.app-shell .settings-bento-tile:nth-child(2) .settings-bento-top i {
+  background: linear-gradient(145deg, rgba(52, 211, 153, .40), rgba(16, 185, 129, .18));
+  border-color: rgba(110, 231, 183, .52);
+  color: #ecfdf5;
+}
+.app-shell .settings-bento-tile:nth-child(3) .settings-bento-top i {
+  background: linear-gradient(145deg, rgba(251, 191, 36, .38), rgba(245, 158, 11, .16));
+  border-color: rgba(252, 211, 77, .52);
+  color: #fffbeb;
+}
+.app-shell .settings-bento-tile:nth-child(4) .settings-bento-top i {
+  background: linear-gradient(145deg, rgba(167, 139, 250, .40), rgba(139, 92, 246, .18));
+  border-color: rgba(196, 181, 253, .52);
+  color: #f5f3ff;
+}
+.app-shell .today-bento,
+.app-shell .settings-bento-grid {
+  gap: 8px;
+}
+.app-shell .settings-bento-tile {
+  padding: 12px 13px;
+  border-radius: 16px;
+}
+.app-shell .settings-bento-top strong {
+  font-size: 20px;
+}
+.app-shell .salary-summary h2,
+.app-shell .queue-heading h2,
+.app-shell .settings-group-heading h2 {
+  font-size: 15px;
+}
+.app-shell .agent-quick-intents {
+  padding: 0 2px 2px;
+  gap: 6px;
+}
+.app-shell .agent-intent-pill {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+/* 4) 现代紧凑移动端字号与信息密度（协调一致，不再“外小内大”） */
+@media (max-width: 640px) {
+  .app-shell {
+    --type-page-title: 18px;
+    --type-subpage-title: 15px;
+    --type-subheading: 14px;
+    --type-body: 13.5px;
+    --type-caption: 11.5px;
+    --type-hero-num: 28px;
+  }
+  .app-shell .screen {
+    padding-inline: 12px;
+  }
+  .app-shell .agent-transcript {
+    padding: 4px 6px 8px;
+    gap: 10px;
+  }
+  .app-shell .agent-message.assistant {
+    padding: 10px 13px;
+    border-radius: 6px 15px 15px 15px;
+    max-width: 96%;
+  }
+  .app-shell .agent-message.assistant .agent-markdown {
+    font-size: 13.5px;
+    line-height: 1.54;
+  }
+  .app-shell .agent-message.user {
+    padding: 8px 13px;
+    font-size: 13.5px;
+    line-height: 1.48;
+    border-radius: 15px 15px 4px 15px;
+  }
+  .app-shell .agent-turn-meta {
+    gap: 5px;
+    margin-bottom: 3px;
+  }
+  .app-shell .agent-role-name {
+    font-size: 12px;
+  }
+  .app-shell .agent-role-tag,
+  .app-shell .agent-role-duration {
+    min-height: 18px;
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+  .app-shell .clarification-card,
+  .app-shell .agent-candidate-card {
+    padding: 11px 12px;
+    border-radius: 14px;
+    gap: 8px;
+  }
+  .app-shell .clarification-card h2,
+  .app-shell .agent-candidate-card h2 {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .app-shell .clarification-card p,
+  .app-shell .agent-candidate-card p {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .app-shell .clarification-card label,
+  .app-shell .agent-candidate-card dt {
+    font-size: 11.5px;
+  }
+  .app-shell .agent-candidate-card dd {
+    font-size: 13px;
+  }
+  .app-shell .clarification-card input,
+  .app-shell .clarification-card select,
+  .app-shell .clarification-card button[role="combobox"] {
+    min-height: 36px;
+    font-size: 13px;
+  }
+  .app-shell .agent-composer {
+    padding: 4px 6px 2px;
+    gap: 4px;
+  }
+  .app-shell .agent-composer-bar {
+    padding: 4px 6px 4px 12px;
+    min-height: 42px;
+  }
+  .app-shell .agent-composer-bar textarea {
+    font-size: 13.5px;
+    line-height: 1.4;
+    min-height: 28px;
+    padding: 4px 0;
+  }
+  .app-shell .primary-button,
+  .app-shell .secondary-button {
+    min-height: 38px;
+    font-size: 13.5px;
+    padding-inline: 14px;
+  }
+  .app-shell .lesson-card {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .app-shell .lesson-card-title b {
+    font-size: 14px;
+  }
+  .app-shell .lesson-card-copy p {
+    font-size: 12px;
+  }
+  .app-shell .lesson-clock b {
+    font-size: 14.5px;
+  }
+  .app-shell .today-next,
+  .app-shell .dashboard-queue,
+  .app-shell .salary-summary,
+  .app-shell .settings-group {
+    padding: 12px 13px;
+  }
+}
+
+/* 5) 小序规则引用异色高亮与知识库精准定位脉冲 */
+.app-shell .agent-rule-citation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, .22);
+  border: 1px solid rgba(251, 191, 36, .56);
+  color: #fef08a;
+  font-weight: 600;
+  font-size: .92em;
+  line-height: 1.45;
+  text-decoration: none;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+.app-shell .agent-rule-citation-link:hover,
+.app-shell .agent-rule-citation-link:focus-visible {
+  background: rgba(245, 158, 11, .34);
+  border-color: rgba(253, 224, 71, .82);
+  color: #fffbeb;
+  transform: translateY(-0.5px);
+}
+.app-shell .agent-rule-citation-link.is-pill {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+.app-shell .agent-rule-citation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+.app-shell .agent-rule-citation-bar-label {
+  font-size: 11.5px;
+  color: rgba(254, 240, 138, .86);
+  font-weight: 600;
+}
+.app-shell .agent-knowledge-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.app-shell .rag-rule-card.is-highlighted {
+  border-color: rgba(251, 191, 36, .88) !important;
+  background: rgba(245, 158, 11, .16) !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, .34), 0 10px 26px rgba(245, 158, 11, .18) !important;
+  animation: rag-rule-cite-pulse 1.5s ease-out 2;
+}
+.app-shell .rag-badge.is-cited {
+  background: rgba(245, 158, 11, .28);
+  border-color: rgba(251, 191, 36, .68);
+  color: #fef08a;
+  font-weight: 600;
+}
+@keyframes rag-rule-cite-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(251, 191, 36, .65); }
+  70% { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0); }
+  100% { box-shadow: 0 0 0 2px rgba(251, 191, 36, .34); }
+}
+
+/* 6) 通用四模式计薪预设卡片网格 */
+.app-shell .pay-mode-grid,
+.workspace-entry .pay-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.app-shell .pay-mode-card,
+.workspace-entry .pay-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 11px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .20);
+  background: rgba(var(--glass-surface-rgb, 25, 40, 56), .34);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+}
+.app-shell .pay-mode-card:hover,
+.workspace-entry .pay-mode-card:hover {
+  border-color: rgba(255, 255, 255, .42);
+}
+.app-shell .pay-mode-card.is-active,
+.workspace-entry .pay-mode-card.is-active {
+  border-color: rgba(125, 211, 252, .85);
+  background: rgba(56, 189, 248, .18);
+  box-shadow: 0 0 0 1px rgba(125, 211, 252, .35);
+}
+.app-shell .pay-mode-card-head,
+.workspace-entry .pay-mode-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+.app-shell .pay-mode-card-head b,
+.workspace-entry .pay-mode-card-head b {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.app-shell .pay-mode-card-head span,
+.workspace-entry .pay-mode-card-head span {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: rgba(255, 255, 255, .14);
+  color: rgba(255, 255, 255, .88);
+}
+.app-shell .pay-mode-card small,
+.workspace-entry .pay-mode-card small {
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: .78;
+}
+.app-shell .workspace-entry {
+  margin-bottom: 16px;
+}
+.app-shell .setup-submit {
+  margin-bottom: 4px;
+}
+.app-shell .custom-model-card {
+  margin-top: 14px;
 }
