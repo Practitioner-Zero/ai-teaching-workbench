@@ -30,6 +30,7 @@ export function WeekTimetableGrid({
   onToggleSelection,
   onSelectDate,
   onOpenDetails,
+  onSlotClick,
 }: {
   startDate: string
   selectedDate: string
@@ -42,6 +43,7 @@ export function WeekTimetableGrid({
   onToggleSelection: (lesson: LessonView) => void
   onSelectDate: (date: string) => void
   onOpenDetails: (lesson: LessonView) => void
+  onSlotClick?: (date: string, time: string) => void
 }) {
   const reduceMotion = useReducedMotion()
   const dates = Array.from({ length: 7 }, (_, index) => addDays(startDate, index))
@@ -115,7 +117,7 @@ export function WeekTimetableGrid({
         <div className="week-timetable-legend">
           <i className="legend-dot is-oto">一对一</i>
           <i className="legend-dot is-group">班课</i>
-          <span className="legend-hint">本周 {allActive.length} 节 · 轻触课块看详情</span>
+          <span className="legend-hint">本周 {allActive.length} 节 · 轻触课块看详情 · 点空白格直接排课</span>
         </div>
       </div>
 
@@ -174,7 +176,20 @@ export function WeekTimetableGrid({
                   <div
                     key={date}
                     className={`week-timetable-col ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => onSelectDate(date)}
+                    style={onSlotClick && !selectionMode ? { cursor: 'cell' } : undefined}
+                    title={onSlotClick && !selectionMode ? '点击空白时段直接排课' : undefined}
+                    onClick={(event) => {
+                      onSelectDate(date)
+                      if (onSlotClick && !selectionMode) {
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        const offsetY = Math.max(0, event.clientY - rect.top)
+                        const rawMinutes = startHour * 60 + Math.floor((offsetY / HOUR_HEIGHT) * 2) * 30
+                        const clamped = Math.min(23 * 60 + 30, Math.max(startHour * 60, rawMinutes))
+                        const hh = String(Math.floor(clamped / 60)).padStart(2, '0')
+                        const mm = String(clamped % 60).padStart(2, '0')
+                        onSlotClick(date, `${hh}:${mm}`)
+                      }
+                    }}
                   >
                     {nowTop !== null && (
                       <div className="week-timetable-now-line" style={{ top: nowTop }} aria-hidden="true">
@@ -244,7 +259,7 @@ export function WeekTimetableGrid({
 
               {allActive.length === 0 && (
                 <div className="week-timetable-empty-pill" role="status">
-                  本周暂无排课 · 点上方「排一节课」或下方「周期排课」
+                  本周暂无排课 · 点击空白时段、上方「复制上周」或「排一节课」
                 </div>
               )}
             </div>

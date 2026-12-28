@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
 import * as Popover from '@radix-ui/react-popover'
@@ -129,13 +129,28 @@ export function ThemePopoverButton() {
 }
 
 export function BrandMark() {
+  const uid = useId()
+  const bgId = `kexu-a1-bg-${uid}`
+  const jadeId = `kexu-a1-jade-${uid}`
   return (
     <span className="glass-brand-mark" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-        <rect x="4" y="4.5" width="12.5" height="15.5" rx="3.5" fill="currentColor" fillOpacity="0.26" stroke="currentColor" strokeWidth="1.4" />
-        <path d="M8.5 3.5H17.5C19.1569 3.5 20.5 4.84315 20.5 6.5V16.5C20.5 17.8807 19.3807 19 18 19H16.5" stroke="currentColor" strokeOpacity="0.72" strokeWidth="1.35" strokeLinecap="round" />
-        <path d="M7.5 9.5H13M7.5 13H11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        <circle cx="13.2" cy="15.8" r="1.4" fill="currentColor" />
+      <svg width="100%" height="100%" viewBox="0 0 48 48" fill="none">
+        <defs>
+          <linearGradient id={bgId} x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#275650" />
+            <stop offset="55%" stopColor="#193b38" />
+            <stop offset="100%" stopColor="#112726" />
+          </linearGradient>
+          <linearGradient id={jadeId} x1="18" y1="12" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#c4f0e4" />
+            <stop offset="100%" stopColor="#69c2b4" />
+          </linearGradient>
+        </defs>
+        <rect x="1.5" y="1.5" width="45" height="45" rx="13" fill={`url(#${bgId})`} stroke="rgba(182,235,222,0.36)" strokeWidth="1.5" />
+        <rect x="13" y="12" width="5.2" height="24" rx="2.6" fill="#f7f4ec" />
+        <path d="M21 23.2L30.8 13.4C31.9 12.3 33.7 12.3 34.8 13.4C35.8 14.4 35.8 16.1 34.8 17.1L25.4 26.5L21 23.2Z" fill={`url(#${jadeId})`} />
+        <path d="M22.2 24.4L34.4 31.8C35.7 32.6 36.1 34.3 35.3 35.6C34.5 36.8 32.9 37.2 31.6 36.4L20.4 29.4L22.2 24.4Z" fill="#efeae0" fillOpacity="0.92" />
+        <path d="M36 9.5L37.1 12.2L39.8 13.3L37.1 14.4L36 17.1L34.9 14.4L32.2 13.3L34.9 12.2L36 9.5Z" fill="#f3cf88" />
       </svg>
     </span>
   )

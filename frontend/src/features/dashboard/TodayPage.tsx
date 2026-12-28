@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { ArrowUpRight, CalendarDays, Check, Clock3, Plus, Sparkles } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { dashboardApi, lessonApi, workspaceApi } from '../../api/client'
 import { getRequestError } from '../../api/errors'
@@ -11,7 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/AsyncStat
 import { PhotoKnockoutHero } from '../../components/GlassArtwork'
 import { LessonCard } from '../../components/LessonCard'
 import { WorkspaceRequired } from '../../components/WorkspaceRequired'
-import { addDays, dateKeyFromInstant, dateKeyInTimeZone, dateSpanToInstants, dayNumber, formatCompactMinutes, formatCurrencyFen, formatDateHeading, formatTimeRange } from '../../lib/format'
+import { addDays, dateKeyFromInstant, dateKeyInTimeZone, dateSpanToInstants, dayNumber, formatCompactMinutes, formatCurrencyFen, formatDateHeading, formatTimeRange, newIdempotencyKey } from '../../lib/format'
 import { detectPayMode } from '../../lib/compensationMode'
 import { useWorkspace } from '../../workspace/WorkspaceContext'
 import { ConfirmLessonSheet } from '../lessons/ConfirmLessonSheet'
@@ -28,6 +28,7 @@ export function TodayPage() {
 
 function TodayContent({ workspaceId }: { workspaceId: string }) {
   const now = useNow()
+  const queryClient = useQueryClient()
   const reduceMotion = useReducedMotion()
   const [createOpen, setCreateOpen] = useState(false)
   const [createDate, setCreateDate] = useState<string>()
@@ -35,6 +36,8 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
   const [createdLesson, setCreatedLesson] = useState<LessonView>()
   const [showAllPending, setShowAllPending] = useState(false)
   const [recordHint, setRecordHint] = useState('')
+  const [quickConfirmingId, setQuickConfirmingId] = useState<string | null>(null)
+  const [quickConfirmingAll, setQuickConfirmingAll] = useState(false)
   const [confirmingLesson, setConfirmingLesson] = useState<LessonView>()
   const [detailLesson, setDetailLesson] = useState<LessonView>()
   const onboardingStorageKey = 'kejian.onboardingGuide:' + workspaceId
@@ -90,6 +93,65 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
     setCreateDate(targetDate)
     setCreateTemplate(templateLesson)
     setCreateOpen(true)
+  }
+
+  async function quickConfirmLesson(lesson: LessonView) {
+    if (quickConfirmingId || quickConfirmingAll) return
+    setQuickConfirmingId(lesson.id)
+    setRecordHint('')
+    try {
+      await lessonApi.confirm(
+        workspaceId,
+        lesson.id,
+        {
+          expectedVersion: lesson.version,
+          outcomeCode: 'COMPLETED',
+          actualStartAt: lesson.plannedStartAt,
+          actualDurationMinutes: lesson.plannedDurationMinutes,
+          actualAttendeeStudentIds: lesson.participants.map((s) => s.id),
+          teacherConfirmedHeadcount: lesson.participants.length,
+        },
+        newIdempotencyKey(),
+      )
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] })
+      setRecordHint(`已按原计划记课：${lesson.subject.name}（${lesson.plannedDurationMinutes} 分钟）。`)
+    } catch (cause) {
+      setRecordHint(getRequestError(cause).message)
+    } finally {
+      setQuickConfirmingId(null)
+    }
+  }
+
+  async function quickConfirmAllPending() {
+    if (quickConfirmingId || quickConfirmingAll || overdueLessons.length === 0) return
+    setQuickConfirmingAll(true)
+    setRecordHint('')
+    let done = 0
+    try {
+      for (const lesson of overdueLessons) {
+        await lessonApi.confirm(
+          workspaceId,
+          lesson.id,
+          {
+            expectedVersion: lesson.version,
+            outcomeCode: 'COMPLETED',
+            actualStartAt: lesson.plannedStartAt,
+            actualDurationMinutes: lesson.plannedDurationMinutes,
+            actualAttendeeStudentIds: lesson.participants.map((s) => s.id),
+            teacherConfirmedHeadcount: lesson.participants.length,
+          },
+          newIdempotencyKey(),
+        )
+        done += 1
+      }
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] })
+      setRecordHint(`已按原计划一键确认全部 ${done} 节待记录课程。`)
+    } catch (cause) {
+      if (done > 0) await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] })
+      setRecordHint(`${done > 0 ? `已确认 ${done} 节，其余失败：` : ''}${getRequestError(cause).message}`)
+    } finally {
+      setQuickConfirmingAll(false)
+    }
   }
 
   const hasConfiguredSalary = (bootstrapQuery.data.compensationRule?.monthlyBaseSalaryFen ?? 0) > 0
@@ -234,7 +296,19 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
         <section className="dashboard-queue overdue-queue">
           <div className="queue-heading">
             <h2>待记录</h2>
-            <span>近 7 天 · {overdueLessons.length} 节</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span>近 7 天 · {overdueLessons.length} 节</span>
+              {overdueLessons.length > 1 && (
+                <button
+                  type="button"
+                  className="secondary-button compact"
+                  disabled={Boolean(quickConfirmingId) || quickConfirmingAll}
+                  onClick={() => void quickConfirmAllPending()}
+                >
+                  {quickConfirmingAll ? '确认中…' : '全部按计划记课'}
+                </button>
+              )}
+            </div>
           </div>
           <ul className="today-pending-list">
             {(showAllPending ? overdueLessons : overdueLessons.slice(0, 3)).map((lesson) => (
@@ -247,7 +321,26 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
                   <b>{lesson.subject.name}</b>
                   <small>{lesson.participants.map((student) => student.displayName).join('、')} · {lesson.lessonType === 'ONE_TO_ONE' ? '一对一' : '班课'}</small>
                 </button>
-                <button className="today-pending-record secondary-button" type="button" aria-label={`记录${lesson.subject.name}上课结果`} onClick={() => setConfirmingLesson(lesson)}>记录</button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    className="primary-button compact"
+                    type="button"
+                    disabled={Boolean(quickConfirmingId) || quickConfirmingAll}
+                    aria-label={`按计划一键完成${lesson.subject.name}`}
+                    onClick={() => void quickConfirmLesson(lesson)}
+                  >
+                    {quickConfirmingId === lesson.id ? '记课中…' : '按计划完成'}
+                  </button>
+                  <button
+                    className="today-pending-record secondary-button compact"
+                    type="button"
+                    disabled={Boolean(quickConfirmingId) || quickConfirmingAll}
+                    aria-label={`修改明细并记录${lesson.subject.name}上课结果`}
+                    onClick={() => setConfirmingLesson(lesson)}
+                  >
+                    改明细
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -344,7 +437,16 @@ function TodayContent({ workspaceId }: { workspaceId: string }) {
         </section>
       )}
 
-      <CreateLessonSheet open={createOpen} workspaceId={workspaceId} date={createDate ?? date} bootstrap={bootstrapQuery.data} templateLesson={createTemplate} onClose={() => setCreateOpen(false)} onCreated={setCreatedLesson} />
+      <CreateLessonSheet
+        open={createOpen}
+        workspaceId={workspaceId}
+        date={createDate ?? date}
+        bootstrap={bootstrapQuery.data}
+        templateLesson={createTemplate}
+        onClose={() => setCreateOpen(false)}
+        onCreated={setCreatedLesson}
+        onCreatedRecurring={(result) => setRecordHint(`已按周固定排好 ${result.createdLessonCount} 节课，可在日历周视图查看。`)}
+      />
       <ConfirmLessonSheet lesson={confirmingLesson} workspaceId={workspaceId} timeZone={dashboard.timezone} onClose={() => setConfirmingLesson(undefined)} />
       <LessonDetailSheet lesson={detailLesson} timeZone={dashboard.timezone} onClose={() => setDetailLesson(undefined)} onConfirm={setConfirmingLesson} />
     </>

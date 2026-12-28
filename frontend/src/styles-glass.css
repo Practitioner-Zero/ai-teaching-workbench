@@ -378,20 +378,29 @@ body {
 }
 .shell-wordmark-copy {
   display: grid;
-  gap: 1px;
-  line-height: 1.05;
+  gap: 2px;
+  line-height: 1;
 }
 .shell-wordmark-copy b,
 .auth-brand-name {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: .04em;
+  font-family: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "楷体", "BiauKai", "Songti SC", "Noto Serif SC", serif;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  background: linear-gradient(180deg, #ffffff 0%, #f6f0e4 62%, #c9ebe2 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 2px rgba(8, 22, 20, 0.28));
 }
 .shell-wordmark-copy small {
-  font-size: 9px;
+  font-family: "Cormorant Garamond", "Playfair Display", "Didot", "Bodoni MT", "Georgia", "Times New Roman", serif;
+  font-style: italic;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: .18em;
-  color: var(--glass-subtle);
+  letter-spacing: .30em;
+  color: rgba(243, 207, 136, 0.90);
+  padding-left: 1px;
 }
 .glass-brand-mark {
   display: inline-grid;
@@ -399,9 +408,11 @@ body {
   width: 34px;
   height: 34px;
   color: var(--text);
-  border: 1px solid var(--rim-lit);
-  border-radius: 12px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .06));
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  overflow: hidden;
+  box-shadow: 0 4px 12px rgba(8, 22, 20, 0.28);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px rgba(var(--glass-shadow-rgb), .18);
   backdrop-filter: blur(16px);
 }
@@ -4593,10 +4604,10 @@ html, body, #root {
   border-radius: 10px;
 }
 .app-shell .shell-wordmark-copy b {
-  font-size: 14px;
+  font-size: 18px;
 }
 .app-shell .shell-wordmark-copy small {
-  font-size: 9px;
+  font-size: 9.5px;
 }
 .app-shell .theme-trigger {
   width: 34px;
@@ -5174,16 +5185,109 @@ html, body, #root {
 }
 
 /* ==========================================================================
-   PC / Desktop Widescreen Adaptive Layout (>= 1024px)
+   PC / Desktop Native Workbench Layout (>= 1024px) — Plan 1
    Mobile (< 1024px) remains 100% untouched.
+   - Replaces stretched blurry portrait mobile photos with crisp architectural
+     theme canvases + hairline dot grid.
+   - Docked 232px left sidebar with brand + theme trigger at top; full-width
+     fluid right workspace (no floating island or empty side oceans).
+   - Compact single-row desktop toolbars on Calendar & Statistics so core
+     timetables / ledgers fill 85% of the viewport immediately.
+   - Right-side 468px Slide-Over Drawer for all modals/sheets so the calendar
+     remains visible on the left while scheduling or editing.
    ========================================================================== */
+@keyframes desktop-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 @media (min-width: 1024px) {
-  .app-shell {
-    align-items: stretch;
+  /* 1. Crisp Architectural Desktop Canvas (zero stretched/blurry mobile photos) */
+  .ambient-backdrop .ambient-photo-layer,
+  .ambient-backdrop .ambient-photo-accent,
+  .ambient-backdrop .ambient-line-art {
+    display: none !important;
   }
 
-  /* Full-width desktop top bar */
-  .app-shell .shell-top {
+  .ambient-backdrop {
+    background:
+      radial-gradient(960px 540px at 88% -8%, rgba(110, 180, 247, 0.16), transparent 62%),
+      radial-gradient(760px 520px at 14% 106%, rgba(120, 170, 220, 0.10), transparent 60%),
+      linear-gradient(155deg, #15202d 0%, #1b2838 52%, #131d28 100%) !important;
+  }
+  .ambient-backdrop.is-theme-b {
+    background:
+      radial-gradient(960px 540px at 88% -8%, rgba(110, 214, 208, 0.16), transparent 62%),
+      radial-gradient(760px 520px at 14% 106%, rgba(84, 180, 174, 0.10), transparent 60%),
+      linear-gradient(155deg, #112226 0%, #172f34 52%, #101e22 100%) !important;
+  }
+  .ambient-backdrop.is-theme-c {
+    background:
+      radial-gradient(960px 540px at 88% -8%, rgba(140, 178, 248, 0.16), transparent 62%),
+      radial-gradient(760px 520px at 14% 106%, rgba(126, 144, 212, 0.10), transparent 60%),
+      linear-gradient(155deg, #161b2b 0%, #1e253b 52%, #131726 100%) !important;
+  }
+  .ambient-backdrop.is-theme-d {
+    background:
+      radial-gradient(960px 540px at 88% -8%, rgba(124, 230, 168, 0.14), transparent 62%),
+      radial-gradient(760px 520px at 14% 106%, rgba(88, 182, 130, 0.10), transparent 60%),
+      linear-gradient(155deg, #12241b 0%, #193225 52%, #101e17 100%) !important;
+  }
+  .ambient-backdrop.is-theme-e {
+    background:
+      radial-gradient(960px 540px at 88% -8%, rgba(255, 208, 133, 0.13), transparent 62%),
+      radial-gradient(760px 520px at 14% 106%, rgba(116, 172, 224, 0.11), transparent 60%),
+      linear-gradient(155deg, #162433 0%, #1f3246 52%, #13202d 100%) !important;
+  }
+  .ambient-backdrop .ambient-scrim {
+    background:
+      radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px) !important;
+    background-size: 24px 24px !important;
+  }
+
+  /* Higher-contrast, sharper desktop card surfaces */
+  .app-shell {
+    align-items: stretch;
+    --glass-radius: 18px;
+    --glass-radius-md: 14px;
+    --glass-radius-sm: 11px;
+    --glass-line: rgba(255, 255, 255, 0.14);
+    --glass-rule: rgba(255, 255, 255, 0.09);
+    --rim-lit: rgba(255, 255, 255, 0.18);
+    --rim-mid: rgba(255, 255, 255, 0.11);
+    --rim-shade: rgba(255, 255, 255, 0.07);
+    --glass-sheen-top: rgba(255, 255, 255, 0.07);
+    --glass-sheen-mid: rgba(255, 255, 255, 0.035);
+    --glass-sheen-low: rgba(255, 255, 255, 0.045);
+    --overlay-panel: rgba(20, 30, 42, 0.94);
+    --capsule: rgba(255, 255, 255, 0.07);
+  }
+
+  /* 2. Docked Left Desktop Sidebar (232px) + Header integrated into sidebar top */
+  .app-shell:has(.bottom-nav) .shell-top {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: auto;
+    width: 232px;
+    max-width: 232px;
+    height: 68px;
+    padding: 0 16px;
+    z-index: 30;
+    background: rgba(10, 17, 25, 0.56);
+    border-right: 1px solid rgba(255, 255, 255, 0.10);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    backdrop-filter: blur(22px);
+  }
+
+  /* Auth / entry screens without sidebar keep full-width clean top bar */
+  .app-shell:not(:has(.bottom-nav)) .shell-top {
     position: fixed;
     top: 0;
     left: 0;
@@ -5191,34 +5295,50 @@ html, body, #root {
     width: 100%;
     max-width: none;
     height: 68px;
-    padding: 0 28px;
+    padding: 0 32px;
     z-index: 30;
-    background: linear-gradient(180deg, rgba(16, 25, 29, 0.32) 0%, rgba(16, 25, 29, 0) 100%);
+    background: transparent;
   }
 
-  /* Transform bottom mobile bar into fixed left glass sidebar */
+  .app-shell .theme-trigger {
+    min-height: 34px;
+    padding: 0 11px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+  .app-shell .theme-trigger:hover {
+    background: rgba(255, 255, 255, 0.13);
+  }
+
   .app-shell > .bottom-nav,
   .app-shell:not(.app-shell-agent) > .bottom-nav,
   .app-shell.app-shell-agent > .bottom-nav {
     position: fixed !important;
-    left: 20px !important;
-    top: 78px !important;
-    bottom: 20px !important;
+    left: 0 !important;
+    top: 68px !important;
+    bottom: 0 !important;
     right: auto !important;
     transform: none !important;
-    width: 212px !important;
-    min-width: 212px !important;
-    max-width: 212px !important;
-    height: auto !important;
+    width: 232px !important;
+    min-width: 232px !important;
+    max-width: 232px !important;
+    height: calc(100dvh - 68px) !important;
     min-height: 0 !important;
     margin: 0 !important;
-    padding: 14px 10px !important;
-    border-radius: 26px !important;
+    padding: 14px 12px 20px !important;
+    border-radius: 0 !important;
+    border: 0 !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.10) !important;
+    background: rgba(10, 17, 25, 0.56) !important;
+    backdrop-filter: blur(22px) !important;
+    box-shadow: none !important;
     display: flex !important;
     flex-direction: column !important;
     align-items: stretch !important;
     justify-content: flex-start !important;
-    gap: 6px !important;
+    gap: 4px !important;
     z-index: 25 !important;
   }
 
@@ -5229,75 +5349,289 @@ html, body, #root {
     display: flex !important;
     flex: 0 0 auto !important;
     width: 100% !important;
-    height: 46px !important;
-    min-height: 46px !important;
-    padding: 0 16px !important;
-    border-radius: 14px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    padding: 0 14px !important;
+    border-radius: 11px !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: flex-start !important;
-    gap: 12px !important;
+    gap: 11px !important;
+    color: rgba(236, 244, 252, 0.72);
+    transition: background 150ms ease, color 150ms ease;
   }
 
   .app-shell .bottom-nav .nav-item:hover:not(.active) {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+  }
+
+  .app-shell .bottom-nav .nav-item.active {
+    color: #ffffff;
   }
 
   .app-shell .bottom-nav .nav-item .nav-active-pill {
     inset: 0;
-    border-radius: 16px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.13);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
   }
 
   .app-shell .bottom-nav .nav-item .nav-icon {
-    width: 22px;
-    height: 22px;
+    width: 19px;
+    height: 19px;
   }
 
   .app-shell .bottom-nav .nav-item .nav-label {
-    font-size: 14.5px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
+    font-size: 14px;
+    font-weight: 560;
+    letter-spacing: 0.01em;
   }
 
-  /* Main scrollable area occupies full right workspace; scrollbar sits cleanly on far right */
+  /* 3. Full-Width Fluid Right Workspace (zero top chrome, zero empty side oceans) */
   .app-shell:has(.bottom-nav) > .screen,
   .app-shell[data-section='today']:has(.bottom-nav) > .screen {
-    width: calc(100% - 244px);
+    width: calc(100% - 232px);
     max-width: none;
-    margin-left: 244px;
+    margin-left: 232px;
     height: 100dvh;
-    padding: 82px 36px 40px 24px;
+    padding: 24px 36px 40px;
     overflow-y: auto;
   }
 
   .app-shell:has(.bottom-nav) > .screen > .screen-stage {
-    width: min(100%, 1080px);
+    width: 100%;
+    max-width: 1480px;
     margin: 0 auto;
+  }
+
+  .app-shell .page-header {
+    margin: 0 0 14px;
+    padding: 0;
+  }
+  .app-shell .page-header h1 {
+    font-size: 24px;
+    letter-spacing: -0.02em;
   }
 
   /* Entry / setup / auth screens (without sidebar) stay cleanly centered */
   .app-shell:not(:has(.bottom-nav)) > .screen {
     width: 100%;
     max-width: none;
-    padding: 86px 32px 48px;
+    padding: 88px 32px 48px;
   }
   .app-shell:not(:has(.bottom-nav)) > .screen > .screen-stage {
-    width: min(100%, 600px);
+    width: min(100%, 560px);
     margin: 0 auto;
   }
 
-  /* Agent desktop layout: ChatGPT/Claude-style centered widescreen conversation */
+  /* 4. Calendar Page — Native Desktop Toolbar + Full-Viewport Timetable */
+  .app-shell .mirror-showcase-card {
+    display: none !important;
+  }
+
+  .app-shell .calendar-command-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .app-shell .calendar-command-actions .secondary-button,
+  .app-shell .calendar-add-button {
+    min-height: 38px;
+    padding: 0 16px;
+    border-radius: 10px;
+    font-size: 13.5px;
+  }
+
+  .app-shell .calendar-tools {
+    display: grid;
+    grid-template-columns: auto minmax(260px, 1fr);
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+  }
+
+  .app-shell .date-navigator {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 8px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+  }
+  .app-shell .date-navigator > button {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .app-shell .calendar-date-heading {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 10px !important;
+    white-space: nowrap;
+  }
+  .app-shell .calendar-date-heading > span {
+    font-size: 14.5px;
+    font-weight: 650;
+  }
+  .app-shell .calendar-date-heading > small {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.10);
+    font-size: 12px;
+  }
+
+  .app-shell .calendar-filter-panel {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .app-shell .calendar-search {
+    flex: 1;
+    min-height: 38px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+  }
+
+  .app-shell .week-timetable-card,
+  .app-shell .month-ledger,
+  .app-shell .calendar-day-section {
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 12px 32px rgba(4, 10, 18, 0.22);
+  }
+
+  .app-shell .calendar-secondary-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 280px));
+    justify-content: start;
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .app-shell .calendar-secondary-actions > button {
+    border-radius: 14px;
+    padding: 12px 16px;
+  }
+
+  /* 5. Today Page — Compact Executive Header + 2-Column Desktop Bento */
+  .app-shell .today-hero-card {
+    padding: 18px 22px;
+    margin-bottom: 14px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .app-shell .today-hero-stage {
+    padding: 4px 0 8px;
+  }
+  .app-shell .today-hero-knockout-wrap {
+    align-items: center;
+    gap: 24px;
+  }
+  .app-shell .today-knockout-link {
+    transform: scale(0.84);
+    transform-origin: left center;
+    filter: brightness(1.24) contrast(1.08) drop-shadow(0 6px 18px rgba(0, 0, 0, 0.36));
+  }
+  .app-shell .today-pending-row {
+    grid-template-columns: 172px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+  }
+  .app-shell .today-pending-row time {
+    white-space: nowrap;
+  }
+  .app-shell .today-hero-foot-bar {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  .app-shell .daily-actions-panel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 18px;
+    margin-bottom: 14px;
+    border-radius: 14px;
+  }
+  .app-shell .daily-actions-head {
+    margin-bottom: 0;
+    gap: 8px;
+  }
+  .app-shell .daily-actions {
+    display: flex;
+    gap: 10px;
+    width: auto;
+  }
+  .app-shell .daily-actions .primary-button,
+  .app-shell .daily-actions .secondary-button {
+    min-height: 40px;
+    padding: 0 20px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+
+  .app-shell .today-bento,
+  .app-shell .statistics-bento-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .app-shell .lesson-list,
+  .app-shell .calendar-lesson-list,
+  .app-shell .rag-rules-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  /* 6. Statistics Page — Compact Desktop Toolbar & Full-Width Ledger */
+  .app-shell .statistics-period-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+    border-radius: 14px;
+  }
+  .app-shell .statistics-filter-toolbar {
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    border-radius: 14px;
+  }
+
+  /* 7. Settings Page — 4-Column Directory Grid */
+  .app-shell .settings-directory-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  /* 8. Agent Page — Centered Full-Height Desktop AI Workspace */
   .app-shell.app-shell-agent:has(.bottom-nav) > .screen {
-    width: calc(100% - 244px);
+    width: calc(100% - 232px);
     max-width: none;
-    margin-left: 244px;
+    margin-left: 232px;
     height: 100dvh;
-    padding: 76px 32px 18px 24px;
+    padding: 18px 36px 18px;
     overflow: hidden;
   }
 
   .app-shell.app-shell-agent:has(.bottom-nav) > .screen > .screen-stage {
-    width: min(100%, 920px);
+    width: min(100%, 960px);
     height: 100%;
     margin: 0 auto;
   }
@@ -5311,45 +5645,114 @@ html, body, #root {
 
   .app-shell.app-shell-agent .agent-composer-wrap,
   .app-shell.app-shell-agent .agent-composer {
-    max-width: 820px;
+    max-width: 860px;
     margin-inline: auto;
     width: 100%;
   }
 
-  /* Widescreen 2-column grids for Today / Statistics / Settings / Knowledge Rules */
-  .app-shell .today-bento,
-  .app-shell .statistics-bento-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+  /* 9. Native Desktop Right Slide-Over Drawer (works for both Vaul portals & .sheet-layer) */
+  .sheet-layer {
+    z-index: 60 !important;
+    display: flex !important;
+    align-items: stretch !important;
+    justify-content: flex-end !important;
+    padding: 14px !important;
   }
 
-  .app-shell .lesson-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+  .sheet-backdrop,
+  .app-shell .sheet-backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 60 !important;
+    background: rgba(6, 12, 20, 0.50) !important;
+    backdrop-filter: blur(4px) !important;
   }
 
-  .app-shell .rag-rules-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+  .bottom-sheet,
+  .app-shell .bottom-sheet {
+    position: fixed !important;
+    top: 14px !important;
+    right: 14px !important;
+    bottom: 14px !important;
+    left: auto !important;
+    z-index: 65 !important;
+    margin: 0 !important;
+    transform: none !important;
+    width: min(468px, calc(100vw - 28px)) !important;
+    max-width: 468px !important;
+    height: calc(100dvh - 28px) !important;
+    max-height: calc(100dvh - 28px) !important;
+    border-radius: 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    background: rgba(18, 27, 38, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: -18px 0 54px rgba(4, 10, 18, 0.54) !important;
+    animation: desktop-drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
   }
 
-  .app-shell .settings-directory-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
+  .sheet-handle,
+  .app-shell .sheet-handle {
+    display: none !important;
   }
 
-  /* Centered modal dialog style on desktop instead of mobile bottom sheet */
-  .sheet-backdrop {
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
+  .sheet-header,
+  .app-shell .sheet-header {
+    flex-shrink: 0 !important;
+    padding: 20px 24px 14px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09) !important;
   }
-  .sheet-panel,
-  .sheet {
-    max-width: 560px;
-    max-height: min(86vh, 760px);
-    border-radius: 26px;
+  .sheet-header h2,
+  .app-shell .sheet-header h2 {
+    font-size: 18px !important;
+    font-weight: 650 !important;
+  }
+
+  .sheet-content,
+  .app-shell .sheet-content {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    padding: 18px 24px 24px !important;
+    overflow-y: auto !important;
+  }
+
+  .sheet-footer,
+  .app-shell .sheet-footer {
+    flex-shrink: 0 !important;
+    padding: 14px 24px 18px !important;
+    background: rgba(12, 19, 28, 0.72) !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.09) !important;
+  }
+
+  /* Compact desktop form controls inside drawers */
+  .bottom-sheet .text-input,
+  .bottom-sheet select,
+  .bottom-sheet .themed-select-trigger,
+  .bottom-sheet .datetime-trigger,
+  .app-shell .bottom-sheet .text-input,
+  .app-shell .bottom-sheet select,
+  .app-shell .bottom-sheet .themed-select-trigger,
+  .app-shell .bottom-sheet .datetime-trigger {
+    min-height: 40px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+  .bottom-sheet .primary-button,
+  .bottom-sheet .secondary-button,
+  .app-shell .bottom-sheet .primary-button,
+  .app-shell .bottom-sheet .secondary-button {
+    min-height: 40px;
+    border-radius: 10px;
+  }
+
+  /* Crisp desktop Popovers (theme / filter / history) */
+  .theme-popover,
+  .agent-history-popover,
+  .filter-popover-content {
+    background: rgba(18, 27, 38, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 20px 48px rgba(4, 10, 18, 0.50) !important;
   }
 }

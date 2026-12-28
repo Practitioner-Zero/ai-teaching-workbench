@@ -8,7 +8,7 @@ import type { BootstrapView, LessonType, RecurringSchedulePreview, RecurringSche
 import { BottomSheet } from '../../components/BottomSheet'
 import { Field, SegmentedControl, TextInput } from '../../components/FormControls'
 import { addDays, formatTimeRange, formatTimeRangeFromClock, newIdempotencyKey } from '../../lib/format'
-import { countStudentsByGrade, formatStudentMeta, isLoneGradeInGroup, isStudentAllowedByLock, resolveGradeLock, validateLessonGradeSelection } from '../../lib/grades'
+import { formatStudentMeta } from '../../lib/grades'
 import { currentDateTimeInTimeZone, isPastDateTime, isPastIso } from '../../lib/pastDate'
 import { isCalendarDate } from '../../lib/navigationDate'
 
@@ -55,13 +55,7 @@ export function RecurringLessonSheet({
     setForm({ ...defaultForm(date), ...initialDraft }); setSelectedLessonGroupId(''); setPreview(undefined); setErrors({}); setSubmitError(undefined); setConfirmingPast(false); keyRef.current = newIdempotencyKey()
   }, [date, initialDraft, open])
   const activeStudents = useMemo(() => bootstrap.students.filter((student) => student.status === 'ACTIVE'), [bootstrap.students])
-  const studentGradeCounts = useMemo(() => countStudentsByGrade(activeStudents), [activeStudents])
   const activeSubjects = useMemo(() => bootstrap.subjects.filter((subject) => subject.status === 'ACTIVE'), [bootstrap.subjects])
-  const selectedSubjectName = useMemo(() => activeSubjects.find((s) => s.id === form.subjectId)?.name, [activeSubjects, form.subjectId])
-  const gradeLock = useMemo(
-    () => resolveGradeLock(form.participantIds, activeStudents, { isGroup: form.lessonType === 'GROUP', subjectName: selectedSubjectName }),
-    [activeStudents, form.lessonType, form.participantIds, selectedSubjectName],
-  )
   const lessonGroupsQuery = useQuery({ queryKey: queryKeys.lessonGroups(workspaceId), queryFn: () => lessonGroupApi.list(workspaceId), enabled: open })
   const availableGroups = useMemo(() => (lessonGroupsQuery.data ?? []).filter((group) => group.status === 'ACTIVE' && group.students.filter((student) => student.status === 'ACTIVE').length >= 2), [lessonGroupsQuery.data])
   const previewMutation = useMutation({ mutationFn: (request: RecurringScheduleRequest) => recurringScheduleApi.preview(workspaceId, request), onSuccess: setPreview, onError: (error) => setSubmitError(getRequestError(error)) })
@@ -75,13 +69,6 @@ export function RecurringLessonSheet({
     if (!form.subjectId) nextErrors.subjectId = '请选择科目。'
     if (form.lessonType === 'ONE_TO_ONE' && form.participantIds.length !== 1) nextErrors.participants = '一对一课程必须选择 1 名学生。'
     if (form.lessonType === 'GROUP' && form.participantIds.length < 2) nextErrors.participants = '班课至少选择 2 名学生。'
-    if (!nextErrors.participants) {
-      const gradeError = validateLessonGradeSelection(form.participantIds, activeStudents, {
-        isGroup: form.lessonType === 'GROUP',
-        subjectName: selectedSubjectName,
-      })
-      if (gradeError) nextErrors.participants = gradeError
-    }
     if (!isCalendarDate(form.effectiveFrom) || !isCalendarDate(form.effectiveUntil) || form.effectiveUntil < form.effectiveFrom) nextErrors.range = '请选择有效的开始和结束日期。'
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.plannedStartTime)) nextErrors.time = '请选择开始时间。'
     if (form.weekdays.length === 0) nextErrors.weekdays = '至少选择一个星期。'
@@ -124,7 +111,7 @@ export function RecurringLessonSheet({
       <SegmentedControl label="授课形式" options={[{ value: 'ONE_TO_ONE', label: '一对一' }, { value: 'GROUP', label: '班课' }]} value={form.lessonType} onChange={(value) => { setSelectedLessonGroupId(''); setForm((current) => ({ ...current, lessonType: value as LessonType, participantIds: value === 'ONE_TO_ONE' ? current.participantIds.slice(0, 1) : current.participantIds })); touch() }} />
       {form.lessonType === 'GROUP' && availableGroups.length > 0 && <Field label="常用班组" hint="带入后仍可手动增删学生"><ValueSelect value={selectedLessonGroupId} onValueChange={(next) => applyLessonGroup(next)}><option value="">选择一个班组快速带入</option>{availableGroups.map((group) => <option value={group.id} key={group.id}>{group.name} · {group.students.filter((student) => student.status === 'ACTIVE').length} 人</option>)}</ValueSelect></Field>}
       <Field label="科目" error={errors.subjectId}><ValueSelect value={form.subjectId} onValueChange={(next) => { setForm((current) => ({ ...current, subjectId: next })); touch() }}><option value="">请选择科目</option>{activeSubjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</ValueSelect></Field>
-      <fieldset className="choice-field"><legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生（同年级 · 至少 2 人）'}</legend><div className="student-choice-list">{activeStudents.map((student) => { const selected = form.participantIds.includes(student.id); const loneGrade = !selected && form.lessonType === 'GROUP' && isLoneGradeInGroup(student.grade, studentGradeCounts); const incompatible = !selected && (loneGrade || !isStudentAllowedByLock(student.grade, gradeLock)); const meta = formatStudentMeta(student); return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} disabled={incompatible} key={student.id} onClick={() => toggleParticipant(student.id)}><span className="choice-check">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b>{(meta || incompatible) && <small>{loneGrade ? `${meta || '未设年级'} · 该年级仅1人` : incompatible ? `${meta || '未设年级'} · 仅限同年级` : meta}</small>}</span></button> })}</div>{errors.participants && <span className="field-error">{errors.participants}</span>}</fieldset>
+      <fieldset className="choice-field"><legend>{form.lessonType === 'ONE_TO_ONE' ? '选择学生' : '选择班课学生（至少 2 人，支持自由合班）'}</legend><div className="student-choice-list">{activeStudents.map((student) => { const selected = form.participantIds.includes(student.id); const meta = formatStudentMeta(student); return <button className={selected ? 'student-choice selected' : 'student-choice'} type="button" aria-pressed={selected} key={student.id} onClick={() => toggleParticipant(student.id)}><span className="choice-check">{selected ? '✓' : ''}</span><span><b>{student.displayName}</b>{meta && <small>{meta}</small>}</span></button> })}</div>{errors.participants && <span className="field-error">{errors.participants}</span>}</fieldset>
       <fieldset className="weekday-field"><legend>每周重复</legend><div className="weekday-buttons">{weekdayLabels.map((label, index) => <button className={form.weekdays.includes(index + 1) ? 'active' : ''} type="button" aria-pressed={form.weekdays.includes(index + 1)} key={label} onClick={() => toggleWeekday(index + 1)}>周{label}</button>)}</div>{errors.weekdays && <span className="field-error">{errors.weekdays}</span>}</fieldset>
       <div className="form-row"><Field label="开始日期" error={errors.range}><DateTimeControl type="date" value={form.effectiveFrom} onValueChange={(next) => { setForm((current) => ({ ...current, effectiveFrom: next })); touch() }} /></Field><Field label="结束日期"><DateTimeControl type="date" value={form.effectiveUntil} onValueChange={(next) => { setForm((current) => ({ ...current, effectiveUntil: next })); touch() }} /></Field></div>
       <div className="form-row"><Field label="开始时间" error={errors.time}><DateTimeControl type="time" value={form.plannedStartTime} onValueChange={(next) => { setForm((current) => ({ ...current, plannedStartTime: next })); touch() }} /></Field><Field label="时长（分钟）" error={errors.duration}><TextInput type="number" value={form.plannedDurationMinutes} onChange={(event) => { setForm((current) => ({ ...current, plannedDurationMinutes: event.target.value })); touch() }} /></Field></div>
