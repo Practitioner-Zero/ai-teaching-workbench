@@ -18,13 +18,14 @@ import { KnowledgeRulesPage } from './features/agent/KnowledgeRulesPage'
 import { LessonGroupsPage } from './features/catalog/LessonGroupsPage'
 import { StatisticsPage } from './features/statistics/StatisticsPage'
 import { CustomModelSettingsCard } from './features/settings/CustomModelSettingsCard'
+import { CommunityFeedbackCard } from './features/settings/CommunityFeedbackCard'
 import { formatCurrencyFen, formatMinutes } from './lib/format'
 import { detectPayMode, payModeLabel } from './lib/compensationMode'
 import { useWorkspace } from './workspace/WorkspaceContext'
 import { useAuth } from './auth/AuthContext'
 
 function SettingsPage() {
-  return <><SettingsContent /><CustomModelSettingsCard /><AccountControls /></>
+  return <><SettingsContent /><CustomModelSettingsCard /><CommunityFeedbackCard /><AccountControls /></>
 }
 
 function AccountControls() {
