@@ -80,15 +80,34 @@ async function loadPendingLessons(workspaceId: string) {
   };
 }
 
-async function loadScheduledLessons(workspaceId: string, range: "THIS_WEEK" | "NEXT_WEEK" | "THIS_MONTH") {
+async function loadScheduledLessons(
+  workspaceId: string,
+  query: "THIS_WEEK" | "NEXT_WEEK" | "THIS_MONTH" | { range?: "THIS_WEEK" | "NEXT_WEEK" | "THIS_MONTH"; date?: string; fromDate?: string; toDate?: string },
+) {
   const bootstrap = await backendFetch<{ workspace: { timezone: string } }>(`/api/workspaces/${workspaceId}/bootstrap`);
   const today = dateInTimeZone(bootstrap.workspace.timezone);
   const thisMonday = mondayOf(today);
-  const from = range === "THIS_MONTH" ? today.slice(0, 8) + "01" : range === "NEXT_WEEK" ? addDays(thisMonday, 7) : thisMonday;
-  const to = range === "THIS_MONTH" ? lastDayOfMonth(today) : addDays(from, 6);
+  const opts = typeof query === "string" ? { range: query } : query;
+  let from: string;
+  let to: string;
+  let label: string;
+  if (opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date)) {
+    from = opts.date;
+    to = opts.date;
+    label = opts.date;
+  } else if (opts.fromDate && opts.toDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.fromDate) && /^\d{4}-\d{2}-\d{2}$/.test(opts.toDate)) {
+    from = opts.fromDate;
+    to = opts.toDate;
+    label = `${opts.fromDate}~${opts.toDate}`;
+  } else {
+    const range = opts.range ?? "THIS_WEEK";
+    from = range === "THIS_MONTH" ? today.slice(0, 8) + "01" : range === "NEXT_WEEK" ? addDays(thisMonday, 7) : thisMonday;
+    to = range === "THIS_MONTH" ? lastDayOfMonth(today) : addDays(from, 6);
+    label = range === "THIS_WEEK" ? "本周" : range === "NEXT_WEEK" ? "下周" : "本月";
+  }
   const lessons = await backendFetch<PendingLesson[]>(`/api/workspaces/${workspaceId}/lessons?from=${from}T00:00:00%2B08:00&to=${to}T23:59:59%2B08:00`);
   return {
-    range: range === "THIS_WEEK" ? "本周" : range === "NEXT_WEEK" ? "下周" : "本月",
+    range: label,
     from,
     to,
     lessons: lessons.filter((lesson) => lesson.status === "SCHEDULED").map((lesson) => ({
